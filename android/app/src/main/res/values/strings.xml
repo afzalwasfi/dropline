@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DropLine</string>
+    <string name="channel_name">Mixing</string>
+    <string name="channel_desc">Keeps DropLine mixing while the app is in the background</string>
+    <string name="notif_title">DropLine is mixing</string>
+    <string name="notif_text">Tap to open the decks</string>
+    <string name="notif_quit">Quit</string>
+    <string name="starting">Starting the mixing engine…\n(the first launch can take a few seconds)</string>
+    <string name="loading">Loading the decks…</string>
+    <string name="start_failed">The DropLine engine failed to start.</string>
+    <string name="start_timeout">The DropLine engine did not respond in time.</string>
+    <string name="retry">Retry</string>
+    <string name="pick_audio">Choose audio files</string>
+</resources>

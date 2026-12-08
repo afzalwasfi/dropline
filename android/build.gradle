@@ -1,0 +1,6 @@
+// Top-level build file. AGP 8.5.2 works with Gradle 8.9 / JDK 17 / compileSdk 34.
+// Chaquopy 16.1.0 supports AGP 7.0 - 8.13 and Python 3.8 - 3.13.
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("com.chaquo.python") version "16.1.0" apply false
+}

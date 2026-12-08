@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon foreground: pink→cyan gradient disc with a dark waveform. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54,24 A30,30 0 1,1 54,84 A30,30 0 1,1 54,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="28"
+                android:startY="30"
+                android:endX="80"
+                android:endY="78">
+                <item android:offset="0" android:color="#FFFF2D95" />
+                <item android:offset="1" android:color="#FF19E3FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- waveform bars -->
+    <path
+        android:fillColor="#E60B0B14"
+        android:pathData="M38,49h4v10h-4z M45,43h4v22h-4z M52,37h4v34h-4z M59,45h4v18h-4z M66,50h4v8h-4z" />
+</vector>

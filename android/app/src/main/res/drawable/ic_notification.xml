@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome status-bar icon: waveform bars. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M3,10h2.5v4H3z M7.25,7h2.5v10h-2.5z M11.5,3h2.5v18h-2.5z M15.75,7h2.5v10h-2.5z M20,10h1.5v4H20z" />
+</vector>

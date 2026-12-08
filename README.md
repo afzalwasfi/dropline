@@ -1,0 +1,165 @@
+<div align="center">
+
+# 🎧 DropLine: Auto DJ
+
+**Drop in MP3s, YouTube links or whole playlists. DropLine mixes them like a club DJ, nonstop, in real time.**
+
+It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops each song straight into its hook.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-ff2d95.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20any%20browser-19e3ff.svg)](#-download)
+[![Latest release](https://img.shields.io/github/v/release/afzalwasfi/dropline?color=b26bff)](https://github.com/afzalwasfi/dropline/releases/latest)
+![Web Audio](https://img.shields.io/badge/engine-Web%20Audio%20API-3dffa8.svg)
+
+<img src="docs/screenshot-mixing.png" alt="DropLine mixing two tracks: beat-locked waveforms, EQ kills, crossfader mid-transition" width="900">
+
+</div>
+
+---
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🎚️ **Real DJ transitions** | Beatmatched blends with bass swaps on the downbeat, high-pass filter sweeps, echo outs, reverb washes and filter drops |
+| 🥁 **Beat-locked sync** | Each beat of the incoming track is phase-locked to the outgoing one, with kick alignment measured at 0–9 ms. Works on tempo-drifting live recordings too |
+| 🎼 **Harmonic mixing** | Key detection in Camelot notation. Clashing keys get a drum-only blend so there are no sour chords |
+| 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it (Hook Party mode) |
+| 🧠 **Smart set order** | Chooses the next song by tempo, key and energy flow, and re-plans when a better match finishes loading |
+| 📺 **YouTube built in** | Paste a video link, a playlist link, or just type a song name |
+| 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
+| 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |
+| 👥 **Listen Together** | Start a session and share a 6-character code. Any number of friends hear your live mix in sync from any phone or browser, with nothing to install |
+| 🌙 **Runs unattended** | Every transition is scheduled on the audio clock, so it stays tight in a background tab or with the phone screen off |
+
+## 📥 Download
+
+Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi/dropline/releases/latest).
+
+| Platform | File | Notes |
+|---|---|---|
+| 🪟 **Windows** | `DropLine-Setup.exe` | Per-user install with Start Menu and Desktop shortcuts. No Python needed |
+| 🪟 Windows (portable) | `DropLine.exe` | Run it from anywhere |
+| 🤖 **Android** | `DropLine.apk` | Standalone. Keeps mixing with the screen off |
+
+> **Windows SmartScreen:** the builds aren't code-signed, so click **More info → Run anyway**.
+>
+> **Android:** allow "Install unknown apps" for your browser or file manager, then open the APK.
+
+## 🚀 Quick start
+
+1. Open DropLine. The Windows app opens in your browser at `http://127.0.0.1:8765`.
+2. Add music:
+   - **Files:** drop MP3s or folders onto the page.
+   - **YouTube:** paste a link or playlist, or type song names (one per line).
+3. Press **▶ Start** and walk away. 🎉
+
+| Key | Action |
+|---|---|
+| `Space` | Pause / resume |
+| `N` | **Mix now**: transition at the next phrase |
+| `⤒` on a song | Play this song next |
+
+### Set styles
+
+| Style | Plays | Mixing |
+|---|---|---|
+| **Hook Party** *(default)* | ~70 s per song, starting at the hook | Quick, punchy blends and drops |
+| **Club Mix** | ~2.5 min per song | Long beatmatched blends |
+| **Full Songs** | Whole songs | Each outro blended into the next intro |
+
+## 👥 Listen Together
+
+1. While the mix plays, click **👥 Listen Together**, then **Start a session**.
+2. Share the 6-character code, or the link (`https://afzalwasfi.github.io/dropline/listen.html#CODE`).
+3. Friends open the link, or type the code in DropLine's **Join a party** tab, and press **Join**.
+
+The host streams the finished mix itself (stereo Opus at 256 kbps) over WebRTC, so everyone hears exactly the same transitions. The host sends straight to the first few listeners. Later listeners are relayed through other listeners, so a big party doesn't overload the host's upload. If a relay leaves, the people behind it reconnect on their own. Now-playing info (title, BPM, key, next track) updates live on every listener's screen.
+
+> Connections are set up through the free public [PeerJS](https://peerjs.com/) server. Audio goes peer-to-peer. Very strict networks (some corporate or school Wi-Fi) can block peer-to-peer connections.
+
+## 🧠 How it works
+
+```
+ audio ─▶ analysis worker ─▶ planner ─▶ Web Audio engine (2 decks)
+          BPM · beat grid     next song      isolator EQ · filters
+          downbeats · bars    exit/entry     echo · reverb · limiter
+          sections · hook     transition     per-beat tempo lock
+          key · LUFS          type           sample-accurate scheduling
+```
+
+<details>
+<summary><b>Analysis</b> (runs in a Web Worker, ~3 s per song)</summary>
+
+- **Tempo:** onset autocorrelation with a tempo prior, then a precise DFT tempo estimate (0.01 BPM).
+- **Beat grid:**
+  - grid matching that is weighted toward the kick drum, so the grid locks to beats and not off-beat hi-hats;
+  - sequential drift tracking with a regression re-fit;
+  - refinement onto the kick transient (~3 ms).
+- **Downbeats:** from harmonic change, energy rises and section-change votes.
+- **Structure:** 8-bar phrases, section boundaries from novelty, and the hook found through chroma self-similarity (repetition) combined with energy.
+- **Key:** Krumhansl/Temperley profiles in Camelot notation.
+- **Loudness:** BS.1770-style gated LUFS.
+</details>
+
+<details>
+<summary><b>Transitions</b></summary>
+
+- **Beatmatched blend:**
+  1. Both decks meet at a halfway tempo, and the outgoing deck glides there gradually.
+  2. The incoming track starts with its bass killed and mids dipped.
+  3. The bass swap happens exactly on the downbeat of a phrase.
+  4. The outgoing track leaves with a high-pass sweep, a fade and an echo tail.
+  5. Afterwards the new song glides back to its original tempo.
+- **Drum-only blend:** used when keys clash. Only drums and hats overlap.
+- **Echo out, reverb wash or filter fade, then a drop:** used when tempos are more than 8% apart. The next song slams in on the phrase.
+- **Half and double time:** tempo matching treats 87 BPM and 174 BPM as compatible.
+</details>
+
+## 🛠️ Run from source
+
+**Desktop (any OS with Python 3.9+ and Chrome, Edge or Firefox):**
+
+```bash
+pip install yt-dlp
+python server.py          # opens http://127.0.0.1:8765
+```
+
+On Windows you can also double-click `Start DropLine.bat` (it updates yt-dlp first).
+
+- **Windows installer:** see [`desktop/build-windows.bat`](desktop/) (PyInstaller + IExpress).
+- **Android APK:** see [`android/README-android.md`](android/) (Gradle + Chaquopy, which embeds Python and yt-dlp).
+
+## 📂 Project structure
+
+```
+server.py               local server: static app + YouTube resolve/download (yt-dlp)
+web/
+  analyzer-worker.js    beat / key / structure / loudness analysis
+  planner.js            next-song choice, exit & entry points, compatibility
+  engine.js             two-deck Web Audio mixer and transition scheduler
+  app.js                UI, queue, waveforms, visualiser
+  party.js              Listen Together: WebRTC host/relay tree (PeerJS)
+  listen.html           listener page (also hosted on GitHub Pages)
+desktop/                Windows launcher + installer build
+android/                Android app (WebView + embedded Python server)
+```
+
+## ❓ Troubleshooting
+
+- **YouTube stopped working:** YouTube changes often.
+  - Source installs: update yt-dlp with `pip install -U yt-dlp`.
+  - Windows app: it fetches the newest yt-dlp automatically.
+- **No sound:** browsers need one click (Start) before they play audio. Check the volume slider.
+- **Friends can't join:** the host must stay online with DropLine open, and both sides need internet access. Codes stop working when the host ends the session.
+- **Port already in use:** DropLine picks the next free port and prints it in the console.
+
+## ⚖️ Disclaimer
+
+DropLine is for personal use with music you have the right to play. Downloading content from YouTube may be subject to YouTube's Terms of Service and to copyright law where you live. You are responsible for how you use it.
+
+## 📜 License
+
+[MIT](LICENSE) © 2026 afzalwasfi
+
+Third-party: [PeerJS](https://github.com/peers/peerjs) (MIT, bundled in `web/vendor/`) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense).

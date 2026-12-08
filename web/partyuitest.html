@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>party UI test</title></head>
+<body>
+<iframe id="host" src="index.html" style="width:1300px;height:800px" allow="autoplay"></iframe>
+<iframe id="lis" style="width:480px;height:800px" allow="autoplay"></iframe>
+<pre id="out"></pre>
+<script type="module">
+const out = document.getElementById('out');
+const res = { steps: [], errors: [] };
+const step = (s) => { res.steps.push(`${(performance.now() / 1000).toFixed(1)}s ${s}`); out.textContent = JSON.stringify(res, null, 1); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms, what) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { try { const v = f(); if (v) return v; } catch { /* */ } await sleep(250); } throw new Error('timeout: ' + what); };
+try {
+  const H = document.getElementById('host'), Lf = document.getElementById('lis');
+  await new Promise((r) => H.addEventListener('load', r, { once: true }));
+  const hw = H.contentWindow, hd = H.contentDocument;
+  hw.addEventListener('error', (e) => res.errors.push('host: ' + e.message));
+  hw.addEventListener('unhandledrejection', (e) => res.errors.push('host: ' + String(e.reason && (e.reason.stack || e.reason))));
+  hw.localStorage.clear();
+  await until(() => hw.__dropline, 10000, 'app');
+  hd.querySelector('#links').value = 'Avicii Levels\nCalvin Harris Summer';
+  hd.querySelector('#btnAdd').click();
+  await until(() => hw.__dropline.items.filter((i) => i.status === 'ready').length >= 2, 180000, 'tracks ready');
+  step('2 tracks ready');
+  // start a party before pressing Start: the button must start the engine itself
+  hd.querySelector('#btnParty').click();
+  hd.querySelector('#partyStart').click();
+  const code = await until(() => { const c = hd.querySelector('#partyCode').textContent; return /^[A-Z0-9]{6}$/.test(c) && !hd.querySelector('#partyLive').hidden && c; }, 20000, 'code');
+  step('host code ' + code + ' link=' + hd.querySelector('#partyLink').value + ' engineRunning=' + hw.__dropline.engine.running);
+  Lf.src = 'listen.html#' + code;
+  await new Promise((r) => Lf.addEventListener('load', r, { once: true }));
+  const lw = Lf.contentWindow, ld = Lf.contentDocument;
+  lw.addEventListener('error', (e) => res.errors.push('lis: ' + e.message));
+  lw.addEventListener('unhandledrejection', (e) => res.errors.push('lis: ' + String(e.reason && (e.reason.stack || e.reason))));
+  step('listener prefilled code=' + ld.querySelector('#code').value);
+  ld.querySelector('#go').click();
+  await until(() => ld.querySelector('#badgeText').textContent === 'LIVE', 30000, 'listener live');
+  step('listener LIVE');
+  await until(() => !/^Waiting/.test(ld.querySelector('#title').textContent), 15000, 'meta');
+  step('listener title=' + ld.querySelector('#title').textContent + ' | chips=' + ld.querySelector('#chips').textContent + ' | count=' + ld.querySelector('#count').textContent);
+  const hostTitle = hw.__dropline.engine.cur && hw.__dropline.engine.cur.item.title;
+  step('host now playing=' + hostTitle + ' | hostBtn=' + hd.querySelector('#btnParty').textContent);
+  // measure the audio actually arriving at the listener
+  const ctx = new AudioContext(); await ctx.resume();
+  const an = ctx.createAnalyser(); an.fftSize = 2048;
+  ctx.createMediaStreamSource(ld.querySelector('#audio').srcObject).connect(an);
+  const buf = new Float32Array(2048); let maxRms = 0;
+  for (let i = 0; i < 20; i++) { await sleep(200); an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; maxRms = Math.max(maxRms, Math.sqrt(s / buf.length)); }
+  step('listener audio rms=' + maxRms.toFixed(4) + (maxRms > 0.01 ? ' (MUSIC OK)' : ' (SILENT!)'));
+  // leave + host end
+  ld.querySelector('#leave').click();
+  await sleep(3000);
+  step('after leave host count=' + hd.querySelector('#partyCount').textContent);
+  hd.querySelector('#partyStop').click();
+  step('host stopped, btn=' + hd.querySelector('#btnParty').textContent);
+} catch (e) { res.errors.push(String(e.stack || e)); }
+res.steps.push('DONE');
+out.textContent = JSON.stringify(res, null, 1);
+</script>
+</body></html>
