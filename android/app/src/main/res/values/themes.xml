@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DropLine" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/dl_panel</item>
+        <item name="android:colorPrimaryDark">@color/dl_bg</item>
+        <item name="android:colorAccent">@color/dl_pink</item>
+        <item name="android:windowBackground">@color/dl_bg</item>
+        <item name="android:statusBarColor">@color/dl_bg</item>
+        <item name="android:navigationBarColor">@color/dl_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">@color/dl_text</item>
+    </style>
+</resources>

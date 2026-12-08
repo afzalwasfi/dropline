@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>party test</title><script src="vendor/peerjs.min.js"></script></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+import { PartyHost, PartyListener } from './party.js';
+const out = document.getElementById('out');
+const res = { steps: [], errors: [] };
+const step = (s) => { res.steps.push(`${(performance.now() / 1000).toFixed(1)}s ${s}`); out.textContent = JSON.stringify(res, null, 1); };
+window.addEventListener('error', (e) => res.errors.push(e.message));
+window.addEventListener('unhandledrejection', (e) => res.errors.push(String(e.reason && (e.reason.stack || e.reason))));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+try {
+  const ctx = new AudioContext();
+  await ctx.resume();
+  const dest = ctx.createMediaStreamDestination();
+  const merger = ctx.createChannelMerger(2);
+  const o1 = ctx.createOscillator(); o1.frequency.value = 220; const o2 = ctx.createOscillator(); o2.frequency.value = 330;
+  o1.connect(merger, 0, 0); o2.connect(merger, 0, 1); merger.connect(dest); o1.start(); o2.start();
+  const host = new PartyHost(dest.stream, () => {});
+  const code = await host.start();
+  step('host code ' + code);
+  host.setMeta({ title: 'Test Song', bpm: 128 });
+  const N = 7, ls = [];
+  for (let i = 0; i < N; i++) {
+    const L = { i, meta: null, stream: null, status: '' };
+    L.p = new PartyListener(code, {
+      onStream: (s) => {
+        L.stream = s;
+        const a = new Audio(); a.muted = true; a.srcObject = s; a.play().catch(() => {});
+        const src = ctx.createMediaStreamSource(s); const an = ctx.createAnalyser(); an.fftSize = 2048; src.connect(an); L.an = an;
+        const sp = ctx.createChannelSplitter(2); src.connect(sp); L.anL = ctx.createAnalyser(); L.anR = ctx.createAnalyser(); sp.connect(L.anL, 0); sp.connect(L.anR, 1);
+      },
+      onMeta: (m) => { if (!m.countOnly) L.meta = m; L.count = m.listeners; },
+      onStatus: (s) => { L.status = s; },
+    });
+    await L.p.start();
+    ls.push(L);
+    await sleep(1500);
+  }
+  for (let t = 0; t < 30; t++) { await sleep(1000); if (ls.every((L) => L.stream)) break; }
+  await sleep(3000);
+  const rms = (an) => { if (!an) return 0; const d = new Float32Array(an.fftSize); an.getFloatTimeDomainData(d); let s = 0; for (const v of d) s += v * v; return Math.sqrt(s / d.length); };
+  const peakHz = (an) => { const d = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(d); let bi = 0; for (let i = 1; i < d.length; i++) if (d[i] > d[bi]) bi = i; return Math.round(bi * ctx.sampleRate / an.fftSize); };
+  const tree = [...host.nodes.values()].map((n) => `${n.id.slice(0, 6)}<-${n.parent === 'host' ? 'HOST' : n.parent.slice(0, 6)}(d${n.depth})`);
+  step('tree ' + tree.join(' '));
+  step('listeners ' + ls.map((L) => `#${L.i}:${L.status} rms=${rms(L.an).toFixed(3)} L=${L.anL ? peakHz(L.anL) : '-'}Hz R=${L.anR ? peakHz(L.anR) : '-'}Hz meta=${L.meta && L.meta.title} n=${L.count}`).join(' | '));
+  // drop a relay node and check its children recover
+  const relayId = [...host.nodes.values()].find((n) => n.children > 0)?.id;
+  const relay = ls.find((L) => L.p.peer.id === relayId);
+  if (relay) {
+    step('closing relay #' + relay.i);
+    relay.p.close(); relay.gone = true;
+    await sleep(12000);
+    step('after relay drop ' + ls.filter((L) => !L.gone).map((L) => `#${L.i}:${L.status} rms=${rms(L.an).toFixed(3)}`).join(' | '));
+    step('tree2 ' + [...host.nodes.values()].map((n) => `${n.id.slice(0, 6)}<-${n.parent === 'host' ? 'HOST' : (n.parent || 'none').slice(0, 6)}`).join(' '));
+  }
+  host.stop();
+  await sleep(1500);
+  step('after host stop statuses ' + ls.filter((L) => !L.gone).map((L) => L.status).join(','));
+} catch (e) { res.errors.push('test: ' + (e.stack || e)); }
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+out.textContent += '\nDONE';
+</script></body></html>

@@ -1,0 +1,21 @@
+# DropLine
+cache/
+testlog.json
+run_test.sh
+__pycache__/
+*.pyc
+.build-venv/
+build/
+dist/
+*.apk
+# Android build outputs / machine-specific
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# local test output
+android/app/src/main/python/web/
+*.log

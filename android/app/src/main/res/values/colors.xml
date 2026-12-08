@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dl_bg">#FF07070C</color>
+    <color name="dl_panel">#FF12121D</color>
+    <color name="dl_text">#FFECEBFF</color>
+    <color name="dl_pink">#FFFF2D95</color>
+    <color name="dl_cyan">#FF19E3FF</color>
+    <color name="ic_launcher_background">#FF0B0B14</color>
+</resources>

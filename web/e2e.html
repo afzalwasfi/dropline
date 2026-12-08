@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine e2e</title></head>
+<body style="margin:0"><iframe id="f" src="index.html" style="width:1500px;height:1100px;border:0"></iframe>
+<script>
+const res = { errors: [], steps: [] };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const f = document.getElementById('f');
+f.addEventListener('load', async () => {
+  const w = f.contentWindow, d = w.document;
+  w.addEventListener('error', (e) => res.errors.push('error: ' + e.message + ' @' + e.filename + ':' + e.lineno));
+  w.addEventListener('unhandledrejection', (e) => res.errors.push('rejection: ' + (e.reason && (e.reason.stack || e.reason))));
+  const origErr = w.console.error; w.console.error = (...a) => { res.errors.push('console: ' + a.map(String).join(' ')); origErr.apply(w.console, a); };
+  const step = (s) => res.steps.push(`${(performance.now() / 1000).toFixed(1)}s ${s}`);
+  try {
+    await sleep(500);
+    w.localStorage.clear();
+    const q = new URLSearchParams(location.search).get('q') || '';
+    d.getElementById('links').value = q.split('|').join('\n');
+    d.getElementById('btnAdd').click();
+    step('added');
+    const dl = w.__dropline;
+    for (let i = 0; i < 120; i++) { await sleep(1000); if (dl.items.filter((x) => x.status === 'ready').length >= 2) break; }
+    step('ready: ' + dl.items.map((x) => x.status).join(','));
+    d.getElementById('btnPlay').click();
+    for (let i = 0; i < 30; i++) { await sleep(500); if (dl.engine && dl.engine.cur) break; }
+    step('playing: ' + (dl.engine.cur && dl.engine.cur.item.title));
+    for (let i = 0; i < 40; i++) { await sleep(500); if (dl.engine.plan) break; }
+    const p0 = dl.engine.plan;
+    step('first plan: ' + (p0 ? `${p0.label} tS0 in ${(p0.tS0 - dl.engine.ctx.currentTime).toFixed(1)}s` : 'none'));
+    await sleep(3000);
+    d.getElementById('btnMix').click();
+    step('mix now clicked');
+    for (let i = 0; i < 40; i++) { await sleep(500); if (dl.engine.plan && dl.engine.plan !== p0) break; }
+    const p = dl.engine.plan;
+    step('urgent plan: ' + (p ? `${p.label} L=${p.L} tS0 in ${(p.tS0 - dl.engine.ctx.currentTime).toFixed(1)}s swap in ${(p.tSw - dl.engine.ctx.currentTime).toFixed(1)}s` : 'none'));
+    if (p) {
+      const wait = Math.min(60, p.tFree - dl.engine.ctx.currentTime + 1.5);
+      await sleep(wait * 1000);
+      step('after transition: cur=' + (dl.engine.cur && dl.engine.cur.item.title) + ' plan=' + (dl.engine.plan ? dl.engine.plan.label : 'none'));
+      for (let i = 0; i < 40; i++) { await sleep(500); if (dl.engine.plan) break; }
+      step('next plan: ' + (dl.engine.plan ? dl.engine.plan.label : 'none'));
+    }
+    // style switch -> replan
+    d.querySelector('#styleSeg button[data-style="club"]').click();
+    await sleep(2500);
+    step('after style switch plan: ' + (dl.engine.plan ? dl.engine.plan.label : 'none'));
+    d.getElementById('btnPlay').click(); await sleep(500); step('paused state=' + dl.engine.ctx.state);
+    d.getElementById('btnPlay').click(); await sleep(500); step('resumed state=' + dl.engine.ctx.state);
+    res.log = [...d.querySelectorAll('#loglist .le')].map((e) => e.innerText.replace(/\n/g, ' ')).reverse();
+    res.mixcard = d.getElementById('mixLabel').innerText + ' | ' + d.getElementById('mixDetail').innerText;
+    res.deckA = d.querySelector('#deckA [data-role]').innerText + ' ' + d.querySelector('#deckA [data-bpm]').innerText;
+    res.deckB = d.querySelector('#deckB [data-role]').innerText + ' ' + d.querySelector('#deckB [data-bpm]').innerText;
+  } catch (e) { res.errors.push('test: ' + (e.stack || e)); }
+  await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+});
+</script></body></html>

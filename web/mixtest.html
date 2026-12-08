@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine mix test</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+import { analyzeBytes } from './analysis.js';
+import { Engine } from './engine.js';
+import { barTime } from './planner.js';
+const out = document.getElementById('out');
+const results = [];
+const SR = 44100;
+const say = (o) => { results.push(o); out.textContent = JSON.stringify(results, null, 1); };
+
+async function getTrack(q) {
+  const r = await (await fetch('/api/resolve?q=' + encodeURIComponent(q))).json();
+  const it = r.items[0];
+  const bytes = await (await fetch('/api/audio?id=' + it.id)).arrayBuffer();
+  const a = await analyzeBytes(bytes.slice(0));
+  const buf = await new OfflineAudioContext(2, SR, SR).decodeAudioData(bytes);
+  return { item: { title: it.title, id: it.id }, a, buf };
+}
+// low-band onset envelope of a mono channel (hop 128 @ 44.1k ~ 2.9 ms)
+function onsets(x, sr) {
+  const hop = 128, n = Math.floor(x.length / hop), env = new Float32Array(n), rise = new Float32Array(n);
+  const al = Math.exp(-2 * Math.PI * 150 / sr), as = Math.exp(-1 / (0.004 * sr));
+  let l1 = 0, l2 = 0, p = 0;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < hop; j++) { l1 = al * l1 + (1 - al) * x[i * hop + j]; l2 = al * l2 + (1 - al) * l1; p = as * p + (1 - as) * l2 * l2; }
+    env[i] = Math.sqrt(p);
+  }
+  for (let i = 3; i < n; i++) rise[i] = Math.max(0, env[i] - env[i - 3]);
+  return { env: rise, fps: sr / hop };
+}
+// circular-mean phase of low-band onsets relative to predicted beats (deck timeline) -> grid bias in ms
+function gridBias(env, fps, deck, a, t0, t1) {
+  const P = 60 / a.bpm, nb = Math.round(0.12 * fps); const fold = new Float64Array(2 * nb + 1); let cnt = 0;
+  for (let j = 0; j < a.beats.length; j++) {
+    const tb = deck.timeAtPos(a.beats[j]);
+    if (tb < t0 || tb > t1) continue; cnt++;
+    for (let d = -nb; d <= nb; d++) { const i = Math.round(tb * fps) + d; if (i >= 0 && i < env.length) fold[d + nb] += env[i]; }
+  }
+  let bi = 0, bv = -1, tot = 0; for (let d = 0; d < fold.length; d++) { tot += fold[d]; if (fold[d] > bv) { bv = fold[d]; bi = d; } }
+  return { ms: Math.round((bi - nb) / fps * 1000), peak: +(bv / (tot / fold.length || 1)).toFixed(1), beats: cnt };
+}
+function lagMs(e1, e2, fps, t0, t1, maxLagMs = 60) {
+  const i0 = Math.floor(t0 * fps), i1 = Math.floor(t1 * fps), L = Math.ceil(maxLagMs / 1000 * fps);
+  let best = 0, bs = -Infinity;
+  for (let l = -L; l <= L; l++) {
+    let s = 0;
+    for (let i = i0; i < i1; i++) { const j = i + l; if (j >= 0 && j < e2.length) s += e1[i] * e2[j]; }
+    if (s > bs) { bs = s; best = l; }
+  }
+  return Math.round(best / fps * 1000 * 10) / 10;
+}
+
+async function testPair(qa, qb, style) {
+  const A = await getTrack(qa); const B = qb === qa ? A : await getTrack(qb);
+  const durA = A.buf.duration;
+  // start A so that a mix happens soon: start ~ 30 bars before its chosen exit
+  const total = 200;
+  const ctx = new OfflineAudioContext(2, SR * total, SR);
+  const eng = new Engine({ pickNext: () => null, loadBuffer: async () => null, onEvent: () => {} }, ctx);
+  eng.settings = { style, harmonic: true, smart: true, fx: true };
+  const dA = eng.decks[0], dB = eng.decks[1];
+  dA.load(A.item, A.a, A.buf);
+  const startBar = Math.max(0, A.a.hookBar);
+  const startPos = barTime(A.a, startBar);
+  dA.play(0.05, startPos, 1);
+  dA.fader.gain.value = 1;
+  eng.cur = { deck: dA, item: A.item, a: A.a, startBar };
+  eng.urgent = false;
+  dB.load(B.item, B.a, B.buf);
+  const plan = eng.buildPlan(eng.cur, dB, { item: B.item, a: B.a });
+  if (!plan) { say({ pair: [qa, qb], error: 'no plan' }); return; }
+  // tap raw (pre-EQ) deck signals into separate channels
+  const merger = ctx.createChannelMerger(2);
+  const mono = (node) => { const g = ctx.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit'; node.connect(g); return g; };
+  mono(dA.trim).connect(merger, 0, 0); mono(dB.trim).connect(merger, 0, 1);
+  eng.analyser.disconnect(); merger.connect(ctx.destination);
+  const info = { why: eng.why, nBarsA: A.a.nBars, lastA: A.a.lastMusicBar, hookA: A.a.hookBar, E_B: B.a.hookBar, secsA: A.a.sections.map((q) => q.start + '-' + q.end + q.label[0]).join(' '), pair: [A.item.title.slice(0, 40), B.item.title.slice(0, 40)], style, kind: plan.kind, label: plan.label, bpmA: A.a.bpm, bpmB: B.a.bpm, confA: A.a.conf.beat, confB: B.a.conf.beat, keyA: A.a.key.camelot, keyB: B.a.key.camelot, keyScore: +plan.keyScore.toFixed(2), rOut: +plan.rOut.toFixed(4), rIn: +plan.rIn.toFixed(4), tS0: +plan.tS0.toFixed(2), tSw: +plan.tSw.toFixed(2), tEnd: +plan.tEnd.toFixed(2), S: plan.S, E: plan.E, L: plan.L };
+  if (plan.tEnd > total - 1) { info.note = 'plan beyond render window'; say(info); return; }
+  const r = await ctx.startRendering();
+  const oa = onsets(r.getChannelData(0), SR), ob = onsets(r.getChannelData(1), SR);
+  if (plan.kind === 'blend') {
+    const lags = [];
+    const barSec = (plan.tSw - plan.tS0) / plan.L;
+    for (let t = plan.tS0; t + barSec <= plan.tEnd + 0.01; t += barSec) lags.push(lagMs(oa.env, ob.env, oa.fps, t, t + barSec));
+    info.lagsMs = lags;
+    const bar = (plan.tSw - plan.tS0) / plan.L;
+    info.biasA = gridBias(oa.env, oa.fps, dA, A.a, Math.max(0.1, plan.tS0 - 16 * bar), plan.tEnd);
+    info.biasB = gridBias(ob.env, ob.fps, dB, B.a, plan.tS0, Math.min(total - 1, plan.tEnd + 16 * bar));
+    info.biasB_blend = gridBias(ob.env, ob.fps, dB, B.a, plan.tS0, plan.tEnd);
+  }
+  say(info);
+}
+
+const pairs = (new URLSearchParams(location.search).get('q') || '').split(';').filter(Boolean).map((p) => p.split('|'));
+for (const [a, b, style] of pairs) {
+  try { await testPair(a, b, style || 'hooks'); } catch (e) { say({ pair: [a, b], error: String(e.stack || e) }); }
+}
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(results, null, 1) });
+out.textContent += '\nDONE';
+</script></body></html>

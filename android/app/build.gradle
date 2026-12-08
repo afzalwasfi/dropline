@@ -1,0 +1,74 @@
+plugins {
+    id("com.android.application")
+    id("com.chaquo.python")
+}
+
+android {
+    namespace = "com.dropline.autodj"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.dropline.autodj"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+
+        ndk {
+            // Chaquopy's Python 3.12 runtime is 64-bit only.
+            abiFilters "arm64-v8a", "x86_64"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Single source of truth: ../server.py and ../web are copied at build time into
+// a generated Python source dir. Chaquopy extracts the non-.py files (web/*)
+// to the filesystem when Python starts, next to server.py.
+// ---------------------------------------------------------------------------
+def dropLineRoot = rootProject.projectDir.parentFile          // ...\DropLine
+def generatedPyDir = layout.buildDirectory.dir("generated/dropline/python").get().asFile
+
+def syncDropLineWeb = tasks.register("syncDropLineWeb", Sync) {
+    from(new File(dropLineRoot, "server.py"))
+    from(new File(dropLineRoot, "web")) {
+        into("web")
+        exclude("*test.html", "e2e.html")
+    }
+    into(generatedPyDir)
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        buildPython("C:/Users/FreshUser/AppData/Local/Programs/Python/Python312/python.exe")
+        pip {
+            install("yt-dlp")
+            install("certifi")   // CA bundle for yt-dlp's HTTPS requests
+        }
+    }
+    sourceSets {
+        getByName("main") {
+            srcDir(generatedPyDir)
+        }
+    }
+}
+
+// Make every Chaquopy task (merge<Variant>PythonSources etc.) and preBuild run after the copy.
+tasks.named("preBuild") { dependsOn(syncDropLineWeb) }
+tasks.configureEach { t ->
+    if (t.name != "syncDropLineWeb" && t.name.contains("Python")) {
+        t.dependsOn(syncDropLineWeb)
+    }
+}

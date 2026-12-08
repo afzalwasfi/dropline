@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine analysis test</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+import { analyzeBytes } from './analysis.js';
+const out = document.getElementById('out');
+const SR = 44100;
+
+function wav(ch) {
+  const n = ch.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, ch[i])) * 32000, true);
+  return buf;
+}
+// synthetic house/pop track: intro (kick+hats) 16 bars, verse 16, chorus 16, verse 16, chorus 16, outro 16
+function synth({ bpm, first, drift = 0, bars = 96 }) {
+  const beatsTotal = bars * 4;
+  const times = [];
+  let t = first;
+  for (let k = 0; k < beatsTotal; k++) { times.push(t); const r = 1 + drift * Math.sin(2 * Math.PI * k / 96); t += 60 / bpm / r; }
+  const n = Math.ceil((t + 2) * SR), x = new Float32Array(n);
+  const chords = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]; // C Am F G
+  const chorusCh = [[53, 57, 60], [55, 59, 62], [60, 64, 67], [57, 60, 64]];
+  const sec = (bar) => bar < 16 ? 'intro' : bar < 32 ? 'verse' : bar < 48 ? 'chorus' : bar < 64 ? 'verse' : bar < 80 ? 'chorus' : 'outro';
+  let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  for (let k = 0; k < beatsTotal; k++) {
+    const bar = Math.floor(k / 4), s = sec(bar), t0 = times[k], bl = (times[k + 1] || t0 + 60 / bpm) - t0;
+    const i0 = Math.floor(t0 * SR);
+    // kick
+    for (let i = 0; i < 0.25 * SR; i++) { const tt = i / SR; const f = 50 + 100 * Math.exp(-tt * 30); x[i0 + i] += 0.8 * Math.sin(2 * Math.PI * f * tt) * Math.exp(-tt * 9); }
+    // off-beat hat
+    const ih = Math.floor((t0 + bl / 2) * SR);
+    for (let i = 0; i < 0.05 * SR; i++) x[ih + i] += 0.25 * rnd() * Math.exp(-i / SR * 70);
+    if (k % 4 === 0 && bar % 8 === 0) for (let i = 0; i < 1.0 * SR; i++) x[i0 + i] += 0.2 * rnd() * Math.exp(-i / SR * 3); // crash on phrase
+    if (s !== 'intro' && s !== 'outro') {
+      const ch = (s === 'chorus' ? chorusCh : chords)[bar % 4];
+      const amp = s === 'chorus' ? 0.12 : 0.06;
+      for (let i = 0; i < bl * SR; i++) {
+        const tt = (i0 + i) / SR; let v = 0;
+        for (const m of ch) { const f = 440 * 2 ** ((m - 69) / 12); v += Math.sin(2 * Math.PI * f * tt) + 0.3 * Math.sin(4 * Math.PI * f * tt); }
+        const bf = 440 * 2 ** ((ch[0] - 24 - 69) / 12);
+        v = v * amp + (s === 'chorus' ? 0.25 : 0.12) * Math.sin(2 * Math.PI * bf * tt);
+        x[i0 + i] += v * 0.6;
+      }
+    }
+  }
+  return { x, firstBeat: times[0], times };
+}
+
+const results = [];
+async function run() {
+  const synths = (new URLSearchParams(location.search).get('nosynth')) ? [] : [
+    { name: 'synth128', bpm: 128, first: 0.37 },
+    { name: 'synth95drift', bpm: 95, first: 1.13, drift: 0.008 },
+    { name: 'synth140', bpm: 140, first: 0.05 },
+  ];
+  for (const s of synths) {
+    const { x, firstBeat, times } = synth(s);
+    const t = performance.now();
+    try {
+      const a = await analyzeBytes(wav(x));
+      // expected: downbeat at beat 0 = firstBeat; chorus at bar 32
+      const errs = times.map((tt) => Math.min(...a.beats.map((b) => Math.abs(b - tt))) * 1000).sort((p, q) => p - q);
+      const beatErr = { p50: Math.round(errs[Math.floor(errs.length * 0.5)]), p95: Math.round(errs[Math.floor(errs.length * 0.95)]), max: Math.round(errs[errs.length - 1]) };
+      results.push({ name: s.name, kick: a.kickDbg, beatErr, expectBpm: s.bpm, bpm: a.bpm, firstBeatExpected: firstBeat, beat0: a.beats[0], firstBarTime: a.barTimes[0], downbeatPhase: a.downbeatPhase, barOffsetErrMs: Math.round(((a.barTimes[0] - firstBeat) % (240 / s.bpm)) * 1000), key: a.key.name + ' ' + a.key.camelot, hookBar: a.hookBar, entryBar: a.entryBar, outroBar: a.outroBar, phraseOffset: a.phraseOffset, sections: a.sections.map((q) => `${q.start}-${q.end}:${q.label}`).join(' '), conf: a.conf, lufs: a.lufs.toFixed(1), ms: a.ms, total: Math.round(performance.now() - t) });
+    } catch (e) { results.push({ name: s.name, error: String(e) }); }
+    out.textContent = JSON.stringify(results, null, 1);
+  }
+  const queries = (new URLSearchParams(location.search).get('q') || '').split('|').filter(Boolean);
+  for (const q of queries) {
+    try {
+      const r = await (await fetch('/api/resolve?q=' + encodeURIComponent(q))).json();
+      const it = r.items[0];
+      const bytes = await (await fetch('/api/audio?id=' + it.id)).arrayBuffer();
+      const t = performance.now();
+      const a = await analyzeBytes(bytes);
+      results.push({ name: it.title, bpm: a.bpm.toFixed(2), key: a.key.name + ' ' + a.key.camelot, keyConf: a.key.conf.toFixed(2), dur: a.duration.toFixed(0), hookBar: a.hookBar, hookTime: a.barTimes[a.hookBar]?.toFixed(1), entryBar: a.entryBar, outroBar: a.outroBar, nBars: a.nBars, firstMusicBar: a.firstMusicBar, lastMusicBar: a.lastMusicBar, phraseOffset: a.phraseOffset, sections: a.sections.map((q) => `${q.start}-${q.end}:${q.label}@${a.barTimes[q.start]?.toFixed(0)}s`).join(' '), kick: a.kickDbg, barE: a.barEnergy.map(Math.round).join(","), barL: a.barLow.map(Math.round).join(","), conf: a.conf, lufs: a.lufs.toFixed(1), energy: a.energy.toFixed(2), ms: a.ms, total: Math.round(performance.now() - t) });
+    } catch (e) { results.push({ name: q, error: String(e) }); }
+    out.textContent = JSON.stringify(results, null, 1);
+  }
+  await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(results, null, 1) });
+  out.textContent += '\nDONE';
+}
+run();
+</script></body></html>
