@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DropLine · Auto DJ</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%23ff2d95'/><circle cx='32' cy='32' r='10' fill='%2307070c'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo-dot"></span><span class="brand-name">DROP<b>LINE</b></span><span class="brand-sub">auto DJ</span></div>
+  <div class="status" id="status"><span class="pulse"></span><span id="statusText">Add music, then press Start</span></div>
+  <div class="transport">
+    <div class="master-bpm"><span id="masterBpm">--</span><small>BPM</small></div>
+    <button class="btn primary" id="btnPlay" title="Space">▶ Start</button>
+    <button class="btn" id="btnMix" title="N – mix into the next track at the next phrase">⏭ Mix now</button>
+    <button class="btn party-btn" id="btnParty" title="Stream this mix live to friends with a code">👥 Listen Together</button>
+    <label class="vol" title="Master volume">🔊<input type="range" id="vol" min="0" max="1" step="0.01" value="0.9"></label>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="deck" id="deckA" data-deck="0">
+      <div class="deck-head"><span class="deck-name">DECK A</span><span class="role" data-role>IDLE</span></div>
+      <div class="deck-title" data-title>—</div>
+      <div class="deck-sub" data-sub>&nbsp;</div>
+      <div class="deck-stats">
+        <div><small>BPM</small><b data-bpm>--</b><i data-pitch></i></div>
+        <div><small>KEY</small><b class="keychip" data-key>--</b></div>
+        <div><small>TIME</small><b data-time>0:00</b><i data-remain></i></div>
+      </div>
+      <canvas class="wave" data-wave></canvas>
+      <canvas class="overview" data-overview></canvas>
+      <div class="knobs">
+        <div class="knob" data-k="low"><div class="bar"><span></span></div><small>LOW</small></div>
+        <div class="knob" data-k="mid"><div class="bar"><span></span></div><small>MID</small></div>
+        <div class="knob" data-k="high"><div class="bar"><span></span></div><small>HIGH</small></div>
+        <div class="knob" data-k="filter"><div class="bar"><span></span></div><small>FILTER</small></div>
+        <div class="knob" data-k="fx"><div class="bar"><span></span></div><small>FX</small></div>
+        <div class="knob" data-k="vol"><div class="bar"><span></span></div><small>VOL</small></div>
+      </div>
+    </div>
+
+    <div class="center">
+      <canvas id="viz"></canvas>
+      <div class="xfader"><span>A</span><div class="xf-track"><div class="xf-thumb" id="xfThumb"></div></div><span>B</span></div>
+      <div class="mixcard" id="mixcard">
+        <div class="mix-label" id="mixLabel">Waiting for music</div>
+        <div class="mix-detail" id="mixDetail">Drop files or paste YouTube links below</div>
+        <div class="mix-progress"><span id="mixProg"></span></div>
+      </div>
+    </div>
+
+    <div class="deck" id="deckB" data-deck="1">
+      <div class="deck-head"><span class="deck-name">DECK B</span><span class="role" data-role>IDLE</span></div>
+      <div class="deck-title" data-title>—</div>
+      <div class="deck-sub" data-sub>&nbsp;</div>
+      <div class="deck-stats">
+        <div><small>BPM</small><b data-bpm>--</b><i data-pitch></i></div>
+        <div><small>KEY</small><b class="keychip" data-key>--</b></div>
+        <div><small>TIME</small><b data-time>0:00</b><i data-remain></i></div>
+      </div>
+      <canvas class="wave" data-wave></canvas>
+      <canvas class="overview" data-overview></canvas>
+      <div class="knobs">
+        <div class="knob" data-k="low"><div class="bar"><span></span></div><small>LOW</small></div>
+        <div class="knob" data-k="mid"><div class="bar"><span></span></div><small>MID</small></div>
+        <div class="knob" data-k="high"><div class="bar"><span></span></div><small>HIGH</small></div>
+        <div class="knob" data-k="filter"><div class="bar"><span></span></div><small>FILTER</small></div>
+        <div class="knob" data-k="fx"><div class="bar"><span></span></div><small>FX</small></div>
+        <div class="knob" data-k="vol"><div class="bar"><span></span></div><small>VOL</small></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lower">
+    <div class="panel add">
+      <h2>Add music</h2>
+      <div class="drop" id="drop">
+        <div class="drop-icon">♫</div>
+        <div><b>Drop MP3s, audio files or whole folders here</b><br><span>or <label class="link">browse<input type="file" id="fileIn" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac,.opus,.webm" multiple hidden></label></span></div>
+      </div>
+      <textarea id="links" rows="3" placeholder="Paste YouTube links or playlist links — or just type song names, one per line"></textarea>
+      <div class="add-row"><button class="btn primary" id="btnAdd">Add to set</button><span class="hint" id="addHint"></span></div>
+
+      <h2 class="mt">Set style</h2>
+      <div class="seg" id="styleSeg">
+        <button data-style="hooks">Hook Party</button>
+        <button data-style="club">Club Mix</button>
+        <button data-style="full">Full Songs</button>
+      </div>
+      <p class="style-desc" id="styleDesc"></p>
+      <div class="toggles">
+        <label><input type="checkbox" id="optSmart"><span>Smart order</span><small>picks the next song by tempo, key &amp; energy</small></label>
+        <label><input type="checkbox" id="optHarmonic"><span>Harmonic mixing</span><small>Camelot-aware, avoids key clashes</small></label>
+        <label><input type="checkbox" id="optFx"><span>FX transitions</span><small>echo outs, reverb washes</small></label>
+        <label><input type="checkbox" id="optReplay"><span>Never stop</span><small>re-plays the set when the queue runs out</small></label>
+      </div>
+    </div>
+
+    <div class="panel queue">
+      <div class="queue-head"><h2>Set queue <span id="qCount"></span></h2><button class="btn small ghost" id="btnClear">Clear played</button></div>
+      <div class="qlist" id="qlist"><div class="empty">Your set is empty. Add some music to get started.</div></div>
+    </div>
+
+    <div class="panel log">
+      <h2>Mix log</h2>
+      <div class="loglist" id="loglist"></div>
+    </div>
+  </section>
+</main>
+<div class="modal" id="partyModal" hidden>
+  <div class="modal-card">
+    <button class="modal-x" id="partyClose" title="Close">✕</button>
+    <h3>👥 Listen Together</h3>
+    <div class="ptabs"><button data-t="host" class="on">Host this mix</button><button data-t="join">Join a party</button></div>
+    <div class="ppane" data-p="host">
+      <div id="partyIdle">
+        <p class="pdesc">Stream your live mix to friends. They join with a code from any phone or computer — nothing to install. Everyone hears the same mix in sync.</p>
+        <button class="btn primary" id="partyStart">Start a session</button>
+        <p class="perr" id="partyErr"></p>
+      </div>
+      <div id="partyLive" hidden>
+        <div class="plabel">Party code</div>
+        <div class="pcode" id="partyCode">------</div>
+        <div class="plink"><input id="partyLink" readonly><button class="btn small" id="partyCopy">Copy link</button></div>
+        <div class="pcount"><span class="pdot"></span><b id="partyCount">0</b>&nbsp;listening</div>
+        <button class="btn small ghost" id="partyStop">End session</button>
+      </div>
+    </div>
+    <div class="ppane" data-p="join" hidden>
+      <p class="pdesc">Enter the 6-character code from the host.</p>
+      <div class="joinrow"><input id="joinCode" maxlength="7" placeholder="ABC123" class="codein" autocomplete="off"><button class="btn primary" id="joinGo">Join</button></div>
+    </div>
+  </div>
+</div>
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

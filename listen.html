@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DropLine · Listen Together</title>
+<meta name="theme-color" content="#07070c">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%23ff2d95'/><circle cx='32' cy='32' r='10' fill='%2307070c'/></svg>">
+<style>
+:root { --bg: #07070c; --line: #23233a; --text: #ecebff; --dim: #8b8aa8; --a: #ff2d95; --b: #19e3ff; --acc: #b26bff; --ok: #3dffa8; --warn: #ffb84d; --err: #ff5a6e; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; color: var(--text); font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+body { min-height: 100vh; background: radial-gradient(900px 500px at 10% -10%, #ff2d9526, transparent 60%), radial-gradient(900px 500px at 95% -10%, #19e3ff22, transparent 60%), var(--bg); display: flex; flex-direction: column; align-items: center; padding: 22px 16px 40px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--a), var(--acc), var(--b), var(--a)); box-shadow: 0 0 16px #ff2d9599; }
+.name { font: 800 22px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: .12em; }
+.name b { background: linear-gradient(90deg, var(--a), var(--b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sub { color: var(--dim); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+.card { width: min(440px, 100%); background: linear-gradient(180deg, #17172a, #101019); border: 1px solid var(--line); border-radius: 22px; padding: 22px; box-shadow: 0 30px 80px #000a; }
+h1 { font: 800 22px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 0 0 6px; }
+p { color: var(--dim); margin: 0 0 16px; }
+.code { width: 100%; background: #0b0b13; border: 1px solid var(--line); color: var(--text); border-radius: 14px; padding: 14px; font: 800 32px/1.1 "Cascadia Mono", Consolas, ui-monospace, monospace; letter-spacing: .3em; text-transform: uppercase; text-align: center; outline: none; }
+.code:focus { border-color: var(--acc); box-shadow: 0 0 0 3px #b26bff33; }
+.go { width: 100%; margin-top: 12px; border: 0; border-radius: 14px; padding: 14px; font-weight: 800; font-size: 17px; background: linear-gradient(90deg, var(--a), var(--acc), var(--b)); color: #fff; box-shadow: 0 10px 30px #ff2d9544; }
+.go:disabled { opacity: .5; }
+.err { color: var(--err); min-height: 20px; margin-top: 10px; font-size: 13px; text-align: center; }
+.art { position: relative; aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: #0b0b13; border: 1px solid var(--line); }
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(1.1); }
+.art img[hidden] { display: none; }
+.art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.badge { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 6px; background: #000b; border-radius: 99px; padding: 5px 11px; font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.badge.live i { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: pulse 1.2s infinite; }
+.badge.bad i { background: var(--err); }
+.people { position: absolute; top: 12px; right: 12px; background: #000b; border-radius: 99px; padding: 5px 11px; font-size: 12px; font-weight: 700; }
+@keyframes pulse { 50% { opacity: .35; } }
+.title { font: 800 20px/1.25 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 16px 0 2px; overflow-wrap: anywhere; }
+.chan { color: var(--dim); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.chip { border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; font-size: 12px; color: var(--dim); }
+.chip b { color: var(--text); }
+.next { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; font-size: 13px; color: var(--dim); }
+.next b { color: var(--text); }
+.row { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.row input[type=range] { flex: 1; accent-color: var(--acc); }
+.leave { border: 1px solid var(--line); background: transparent; border-radius: 12px; padding: 8px 14px; color: var(--dim); }
+.tap { position: absolute; inset: 0; display: grid; place-items: center; background: #000a; border: 0; font-weight: 800; font-size: 18px; color: #fff; }
+.tap[hidden] { display: none; }
+.status { text-align: center; color: var(--dim); font-size: 13px; margin-top: 12px; min-height: 18px; }
+.foot { margin-top: 22px; color: var(--dim); font-size: 12px; text-align: center; }
+.foot a { color: var(--b); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="brand"><span class="dot"></span><div><div class="name">DROP<b>LINE</b></div><div class="sub">Listen Together</div></div></div>
+
+<div class="card" id="joinCard">
+  <h1>Join a party</h1>
+  <p>Enter the 6-character code from the host. You'll hear their live DJ mix, in sync with everyone else.</p>
+  <input id="code" class="code" maxlength="7" placeholder="ABC123" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="latin">
+  <button class="go" id="go">▶ Join &amp; listen</button>
+  <div class="err" id="err"></div>
+</div>
+
+<div class="card" id="liveCard" hidden>
+  <div class="art">
+    <img id="thumb" alt="" hidden>
+    <canvas id="viz"></canvas>
+    <div class="badge" id="badge"><i></i><span id="badgeText">CONNECTING</span></div>
+    <div class="people" id="people" hidden>👥 <span id="count">1</span></div>
+    <button class="tap" id="tap" hidden>🔊 Tap to start audio</button>
+  </div>
+  <div class="title" id="title">Waiting for the host…</div>
+  <div class="chan" id="chan"></div>
+  <div class="chips" id="chips"></div>
+  <div class="next" id="next" hidden></div>
+  <div class="row">
+    <span>🔈</span><input type="range" id="vol" min="0" max="1" step="0.01" value="1"><span>🔊</span>
+    <button class="leave" id="leave">Leave</button>
+  </div>
+  <div class="status" id="status"></div>
+</div>
+
+<div class="foot">Powered by <a href="https://github.com/afzalwasfi/dropline" target="_blank" rel="noopener">DropLine</a> — free, open-source auto-DJ</div>
+
+<audio id="audio" autoplay playsinline></audio>
+<script src="vendor/peerjs.min.js"></script>
+<script type="module">
+import { PartyListener, normCode } from './party.js';
+const $ = (s) => document.querySelector(s);
+const audio = $('#audio');
+let listener = null, actx = null, analyser = null, rafId = 0;
+
+const initial = normCode(decodeURIComponent(location.hash.slice(1)) || new URLSearchParams(location.search).get('code'));
+if (initial) $('#code').value = initial;
+$('#code').addEventListener('input', () => { const c = normCode($('#code').value); if ($('#code').value !== c) $('#code').value = c; $('#err').textContent = ''; });
+$('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+$('#go').addEventListener('click', join);
+$('#leave').addEventListener('click', leave);
+$('#vol').addEventListener('input', () => { audio.volume = +$('#vol').value; });
+$('#tap').addEventListener('click', () => { audio.play().then(() => { $('#tap').hidden = true; }).catch(() => {}); if (actx) actx.resume(); });
+
+function setBadge(kind, text) {
+  const b = $('#badge'); b.classList.toggle('live', kind === 'live'); b.classList.toggle('bad', kind === 'ended' || kind === 'notfound' || kind === 'error');
+  $('#badgeText').textContent = text;
+}
+
+async function join() {
+  const code = normCode($('#code').value);
+  if (code.length !== 6) { $('#err').textContent = 'Codes are 6 letters/numbers.'; $('#code').focus(); return; }
+  if (!window.Peer) { $('#err').textContent = 'Could not load the connection library — check your internet.'; return; }
+  history.replaceState(null, '', '#' + code);
+  $('#go').disabled = true;
+  // create audio graph inside the user gesture (mobile autoplay rules)
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch { actx = null; }
+  audio.play().catch(() => {});
+  $('#joinCard').hidden = true; $('#liveCard').hidden = false;
+  setBadge('connecting', 'CONNECTING');
+  listener = new PartyListener(code, {
+    onStream(stream) {
+      audio.srcObject = stream;
+      audio.volume = +$('#vol').value;
+      audio.play().then(() => { $('#tap').hidden = true; }).catch(() => { $('#tap').hidden = false; });
+      if (actx) {
+        try { // visualiser only — not connected to the speakers (the <audio> element plays it)
+          analyser = actx.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.8;
+          actx.createMediaStreamSource(stream).connect(analyser);
+          if (!rafId) draw();
+        } catch { /* visualiser is optional */ }
+      }
+    },
+    onMeta(m) {
+      if (m.listeners != null) { $('#people').hidden = false; $('#count').textContent = m.listeners; }
+      if (m.countOnly) return;
+      $('#title').textContent = m.title || 'Live mix';
+      $('#chan').textContent = m.channel || '';
+      const chips = [];
+      if (m.bpm) chips.push(`<span class="chip"><b>${(+m.bpm).toFixed(1)}</b> BPM</span>`);
+      if (m.key) chips.push(`<span class="chip">Key <b>${esc(m.key)}</b>${m.keyName ? ' · ' + esc(m.keyName) : ''}</span>`);
+      if (m.mix) chips.push(`<span class="chip">Next mix: <b>${esc(m.mix)}</b></span>`);
+      $('#chips').innerHTML = chips.join('');
+      $('#next').hidden = !m.next; if (m.next) $('#next').innerHTML = `Up next: <b>${esc(m.next)}</b>`;
+      const img = $('#thumb');
+      if (m.ytId) { const src = `https://i.ytimg.com/vi/${encodeURIComponent(m.ytId)}/hqdefault.jpg`; if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; } img.hidden = false; } else img.hidden = true;
+      if ('mediaSession' in navigator) {
+        try { navigator.mediaSession.metadata = new MediaMetadata({ title: m.title || 'Live mix', artist: m.channel || 'DropLine', album: 'DropLine · Listen Together', artwork: m.ytId ? [{ src: `https://i.ytimg.com/vi/${m.ytId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }] : [] }); } catch { /* */ }
+      }
+    },
+    onStatus(kind, text) {
+      $('#status').textContent = kind === 'live' ? 'You\'re hearing the host\'s live mix.' : text;
+      setBadge(kind, { live: 'LIVE', connecting: 'CONNECTING', joining: 'JOINING', reconnecting: 'RECONNECTING', ended: 'ENDED', notfound: 'NOT FOUND', error: 'ERROR' }[kind] || kind.toUpperCase());
+      if (kind === 'notfound') { leave(); $('#err').textContent = text; }
+    },
+  });
+  try { await listener.start(); }
+  catch (e) { leave(); $('#err').textContent = 'Could not connect: ' + (e && (e.message || e.type) || e); }
+}
+
+function leave() {
+  if (listener) { try { listener.close(); } catch { /* */ } listener = null; }
+  audio.srcObject = null; analyser = null;
+  $('#liveCard').hidden = true; $('#joinCard').hidden = false; $('#go').disabled = false;
+  $('#title').textContent = 'Waiting for the host…'; $('#chan').textContent = ''; $('#chips').innerHTML = ''; $('#next').hidden = true; $('#thumb').hidden = true; $('#people').hidden = true;
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+function draw() {
+  const cv = $('#viz'), g = cv.getContext('2d');
+  const bins = new Uint8Array(512);
+  const loop = () => {
+    rafId = requestAnimationFrame(loop);
+    const w = cv.clientWidth * devicePixelRatio, h = cv.clientHeight * devicePixelRatio;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    g.clearRect(0, 0, w, h);
+    if (!analyser) return;
+    analyser.getByteFrequencyData(bins);
+    const n = 64, bw = w / n;
+    const grad = g.createLinearGradient(0, 0, w, 0); grad.addColorStop(0, '#ff2d95'); grad.addColorStop(0.5, '#b26bff'); grad.addColorStop(1, '#19e3ff');
+    g.fillStyle = '#0006'; g.fillRect(0, h * 0.62, w, h * 0.38);
+    g.fillStyle = grad;
+    for (let i = 0; i < n; i++) {
+      const k = Math.floor(Math.pow(i / n, 1.7) * 380) + 1;
+      const v = bins[k] / 255, bh = Math.pow(v, 1.4) * h * 0.36;
+      g.fillRect(i * bw + bw * 0.18, h - bh - 4, bw * 0.64, bh);
+    }
+  };
+  loop();
+}
+
+if (initial && initial.length === 6) $('#go').focus();
+</script>
+</body>
+</html>
