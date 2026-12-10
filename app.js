@@ -162,12 +162,24 @@ async function processItem(it) {
 
 // ---------------------------------------------------------------- engine hooks
 const decodedCache = new Map(); // uid -> AudioBuffer (re-used when a planned mix is re-planned)
+// speculative pick + decode of the most likely next song as soon as a track starts, so the next mix
+// (or a Skip) never waits for decoding. pickNext keeps that choice while it's still valid.
+let prefetch = null; // { after: item, pick: {item, a} }
 function engineHooks() {
-  return {
+  const hooks = {
     pickNext(curItem) {
+      if (prefetch && prefetch.after === curItem && curItem) {
+        const it = prefetch.pick.item;
+        const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
+        prefetch = null;
+        if (it.status === 'ready' && !it.played && !busy.has(it) && !(it.retryAt > Date.now()) && it.avoidAfter !== curItem && !items.some((i) => i.pinned && i !== it)) return { item: it, a: it.a };
+      }
+      return hooks.choose(curItem);
+    },
+    choose(curItem) {
       const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
       let cands = items.map((item, index) => ({ item, a: item.a, index, pinned: item.pinned }))
-        .filter((c) => c.item.status === 'ready' && !c.item.played && c.item !== curItem && !busy.has(c.item) && !(c.item.retryAt > Date.now()));
+        .filter((c) => c.item.status === 'ready' && !c.item.played && c.item !== curItem && !busy.has(c.item) && !(c.item.retryAt > Date.now()) && !(curItem && c.item.avoidAfter === curItem));
       if (!cands.length && settings.replay) {
         const playable = items.filter((i) => i.a && i.status !== 'error' && i !== curItem && !busy.has(i));
         if (playable.length >= 1) {
@@ -207,6 +219,15 @@ function engineHooks() {
       if (type === 'trackstart' || type === 'plan' || type === 'plancancel') setTimeout(pushPartyMeta, 0);
       if (type === 'trackstart') {
         const it = d.item;
+        setTimeout(() => {
+          if (!engine || !engine.cur || engine.cur.item !== it || (engine.plan && !engine.plan.swapped)) return;
+          const pick = hooks.choose(it);
+          if (!pick) return;
+          prefetch = { after: it, pick };
+          hooks.loadBuffer(pick.item).catch(() => {});
+        }, 300);
+        const amb = $('#ambient');
+        if (it.ytId) { amb.style.backgroundImage = `url(https://i.ytimg.com/vi/${it.ytId}/hqdefault.jpg)`; amb.classList.add('on'); } else amb.classList.remove('on');
         it.status = 'playing'; it.pinned = false;
         if (d.prev) { d.prev.status = 'played'; d.prev.played = true; d.prev.playedAt = Date.now(); }
         log(`▶ <b>${esc(cleanTitle(it.title))}</b>` + (d.plan ? ` <span style="color:var(--dim)">· ${esc(d.plan.label)}</span>` : ''));
@@ -232,6 +253,7 @@ function engineHooks() {
       renderQueue();
     },
   };
+  return hooks;
 }
 
 // ---------------------------------------------------------------- queue rendering
@@ -259,11 +281,11 @@ function doRenderQueue() {
     }
     const cls = i === cur ? 'playing' : i.status === 'next' ? 'next' : i.played ? 'played' : i.status === 'error' ? 'error' : '';
     return `<div class="qi ${cls}" data-uid="${i.uid}">
-      <div class="thumb" ${thumb}>${thumb ? '' : '♪'}</div>
+      <div class="thumb" ${thumb}>${thumb ? '' : '<svg class="ic"><use href="#i-note"/></svg>'}</div>
       <div class="qmeta"><div class="qt" title="${esc(i.title)}">${esc(cleanTitle(i.title))}</div>
         <div class="qs">${statusChip(i)}${meta}${fit}<span>${esc(i.channel || '')}</span></div></div>
       <div class="qdur">${i.duration ? fmt(i.duration) : ''}</div>
-      <div class="qact"><button data-act="pin" class="${i.pinned ? 'pinned' : ''}" title="Play next">⤒</button><button data-act="del" title="Remove">✕</button></div>
+      <div class="qact"><button data-act="pin" class="${i.pinned ? 'pinned' : ''}" title="Play next" aria-label="Play next"><svg class="ic"><use href="#i-pin"/></svg></button><button data-act="del" title="Remove" aria-label="Remove"><svg class="ic"><use href="#i-x"/></svg></button></div>
     </div>`;
   }).join('');
 }
@@ -306,9 +328,35 @@ async function togglePlay() {
   updateTransport();
 }
 function updateTransport() {
-  const on = engine && engine.running;
-  btnPlay.textContent = !engine ? '▶ Start' : on ? '❚❚ Pause' : '▶ Resume';
+  const on = !!(engine && engine.running);
+  const label = !engine ? 'Start' : on ? 'Pause' : 'Resume';
+  if (btnPlay.dataset.label !== label) {
+    btnPlay.dataset.label = label;
+    btnPlay.innerHTML = `<svg class="ic"><use href="#i-${on ? 'pause' : 'play'}"/></svg><span>${label}</span>`;
+    btnPlay.classList.toggle('on', on);
+  }
 }
+// skip the playing song: drops into the next one within a bar or two (or finishes a running blend early)
+function hasNextReady() {
+  const cur = engine && engine.cur ? engine.cur.item : null;
+  return items.some((i) => i !== cur && i.a && i.status !== 'error' && (!i.played || settings.replay));
+}
+$('#btnSkip').addEventListener('click', () => {
+  if (!engine || !engine.cur) return;
+  if (!hasNextReady()) { log('Nothing else is ready yet — add more music or wait for downloads'); return; }
+  const r = engine.skip();
+  const msg = { skipping: 'Skipping — dropping into the next song…', finishing: 'Skipping — finishing the mix early…', queued: 'Skipping this one as soon as the current mix ends', mixing: 'A drop is happening right now' }[r];
+  if (msg) log(msg);
+});
+$('#btnReroll').addEventListener('click', () => {
+  const p = engine && engine.plan;
+  if (!p || p.swapped) return;
+  const it = p.incoming.item, cur = p.outgoing.item;
+  if (!engine.cancelPlan()) { log('Too late — this mix has already started'); return; }
+  it.avoidAfter = cur;
+  log(`Picking a different song than “${esc(cleanTitle(it.title))}”…`);
+  renderQueue();
+});
 $('#btnMix').addEventListener('click', () => {
   if (!engine || !engine.cur) return;
   if (engine.mixNow()) log('Mixing into the next track at the next phrase…');
@@ -320,6 +368,7 @@ document.addEventListener('keydown', (e) => {
   if (e.target.matches('textarea, input')) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   if (e.key === 'n' || e.key === 'N') $('#btnMix').click();
+  if (e.key === 's' || e.key === 'S') $('#btnSkip').click();
 });
 // style + toggles
 function renderSettings() {
@@ -356,7 +405,7 @@ document.addEventListener('drop', async (e) => {
 // ---------------------------------------------------------------- visuals
 const deckEls = [...document.querySelectorAll('.deck')].map((el) => ({
   el, role: $('[data-role]', el), title: $('[data-title]', el), sub: $('[data-sub]', el), bpm: $('[data-bpm]', el), pitch: $('[data-pitch]', el),
-  key: $('[data-key]', el), time: $('[data-time]', el), remain: $('[data-remain]', el), wave: $('[data-wave]', el), ov: $('[data-overview]', el),
+  key: $('[data-key]', el), art: $('[data-art]', el), time: $('[data-time]', el), remain: $('[data-remain]', el), wave: $('[data-wave]', el), ov: $('[data-overview]', el),
   knobs: Object.fromEntries([...el.querySelectorAll('.knob')].map((k) => [k.dataset.k, $('span', k)])), last: null,
 }));
 const COLORS = [{ low: '#ff2d95', mid: '#ff8ac4', high: '#ffffff' }, { low: '#19e3ff', mid: '#8ff1ff', high: '#ffffff' }];
@@ -520,6 +569,8 @@ function frame(nowMs) {
       ui.sub.textContent = has ? (d.item.channel || '') : ' ';
       ui.key.textContent = has ? `${d.a.key.camelot} · ${d.a.key.name}` : '--';
       ui.key.style.color = has ? camelotColor(d.a.key) : '';
+      const art = has && d.item.ytId ? `url(https://i.ytimg.com/vi/${d.item.ytId}/hqdefault.jpg)` : '';
+      ui.art.style.backgroundImage = art; ui.art.classList.toggle('has', !!art);
     }
     let pos = 0;
     const markers = [];
@@ -560,9 +611,9 @@ function frame(nowMs) {
   updateMixCard(now);
   requestAnimationFrame(frame);
 }
-let lastStatus = '';
+let lastStatus = '', lastPhase = -2;
 function updateMixCard(now) {
-  let label = 'Waiting for music', detail = 'Drop files or paste YouTube links below', prog = 0;
+  let label = 'Waiting for music', detail = 'Drop files or paste YouTube links below', prog = 0, phase = -1, reroll = false;
   const readyCount = items.filter((i) => i.status === 'ready' || i.status === 'next').length;
   const working = items.filter((i) => ['checking', 'downloading', 'analyzing', 'resolving'].includes(i.status)).length;
   let status = !items.length ? 'Add music, then press Start' : !engine ? `${readyCount} track${readyCount === 1 ? '' : 's'} ready${working ? ` · preparing ${working} more` : ''} — press Start` : '';
@@ -573,9 +624,9 @@ function updateMixCard(now) {
       label = p.label;
       const keys = `${A.key.camelot} → ${B.key.camelot}${Math.min(A.key.conf ?? 1, B.key.conf ?? 1) < 0.2 ? ' ? key uncertain' : p.keyScore >= 0.8 ? ' ✓ harmonic' : p.keyScore >= 0.5 ? ' ~ compatible' : ' ⚠ clash'}`;
       const bpms = p.kind === 'blend' ? `${(A.bpm * p.rOut).toFixed(1)} BPM locked` : `${A.bpm.toFixed(0)} → ${B.bpm.toFixed(0)} BPM`;
-      if (now < p.tS0) { detail = `Next: ${cleanTitle(p.incoming.item.title)}<br>${keys} · ${bpms} · starts in ${fmt(p.tS0 - now)}`; prog = 0; }
-      else if (now < p.tSw) { detail = `${p.kind === 'blend' ? 'Bass swap' : 'Drop'} in ${(p.tSw - now).toFixed(1)} s · ${keys}`; prog = (now - p.tS0) / Math.max(0.01, p.tEnd - p.tS0); }
-      else { detail = `Now: ${cleanTitle(p.incoming.item.title)} · ${keys}`; prog = Math.min(1, (now - p.tS0) / Math.max(0.01, p.tEnd - p.tS0)); }
+      if (now < p.tS0) { detail = `Next: ${cleanTitle(p.incoming.item.title)}<br>${keys} · ${bpms} · starts in ${fmt(p.tS0 - now)}`; prog = 0; phase = 0; reroll = now < p.firstEventTime - 0.5; }
+      else if (now < p.tSw) { detail = `${p.kind === 'blend' ? 'Bass swap' : 'Drop'} in ${(p.tSw - now).toFixed(1)} s · ${keys}`; prog = (now - p.tS0) / Math.max(0.01, p.tEnd - p.tS0); phase = 1; }
+      else { detail = `Now: ${cleanTitle(p.incoming.item.title)} · ${keys}`; prog = Math.min(1, (now - p.tS0) / Math.max(0.01, p.tEnd - p.tS0)); phase = now < p.tEnd ? 2 : 3; }
     } else if (cur) {
       label = 'Playing'; detail = engine.busy ? 'Preparing the next mix…' : readyCount ? 'Planning the next mix…' : working ? 'Downloading & analysing more tracks…' : 'Add more music to keep the party going';
     } else if (engine.running) { label = 'Starting…'; detail = readyCount ? 'Loading first track' : working ? 'Waiting for the first track to be analysed…' : 'Add some music'; }
@@ -586,6 +637,11 @@ function updateMixCard(now) {
   if (status !== lastStatus) { $('#statusText').textContent = status; lastStatus = status; }
   $('#status').classList.toggle('live', !!(engine && engine.running && engine.cur));
   $('#mixLabel').textContent = label;
+  if (phase !== lastPhase) {
+    lastPhase = phase;
+    for (const li of document.querySelectorAll('#mixPhases li')) { const k = +li.dataset.ph; li.classList.toggle('on', k === phase); li.classList.toggle('done', phase >= 0 && k < phase); }
+  }
+  $('#btnReroll').hidden = !reroll;
   $('#mixDetail').innerHTML = esc(detail).replace(/&lt;br&gt;/g, '<br>');
   $('#mixProg').style.width = (prog * 100).toFixed(1) + '%';
 }
@@ -611,7 +667,7 @@ function renderParty() {
   $('#partyIdle').hidden = live; $('#partyLive').hidden = !live;
   const b = $('#btnParty');
   b.classList.toggle('live', live);
-  b.textContent = live ? `👥 LIVE · ${party.count}` : '👥 Listen Together';
+  b.innerHTML = `<svg class="ic"><use href="#i-users"/></svg><span>${live ? `LIVE · ${party.count}` : 'Listen Together'}</span>`;
   if (live) {
     $('#partyCode').textContent = party.code;
     const local = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) || location.protocol === 'file:';
