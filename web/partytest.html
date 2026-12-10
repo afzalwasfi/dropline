@@ -33,6 +33,14 @@ try {
       onMeta: (m) => { if (!m.countOnly) L.meta = m; L.count = m.listeners; },
       onStatus: (s) => { L.status = s; },
     });
+    if (i === 0) { // behave like a native-app listener: may not relay (hello canRelay:false)
+      L.noRelay = true;
+      L.p.hello = function () {
+        try { this.hostConn.send({ type: 'hello', canRelay: false }); } catch { /* */ }
+        clearTimeout(this.watchdog);
+        this.watchdog = setTimeout(() => { if (!this.gotStream) this.hello(); }, 12000);
+      };
+    }
     await L.p.start();
     ls.push(L);
     await sleep(1500);
@@ -43,6 +51,7 @@ try {
   const peakHz = (an) => { const d = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(d); let bi = 0; for (let i = 1; i < d.length; i++) if (d[i] > d[bi]) bi = i; return Math.round(bi * ctx.sampleRate / an.fftSize); };
   const tree = [...host.nodes.values()].map((n) => `${n.id.slice(0, 6)}<-${n.parent === 'host' ? 'HOST' : n.parent.slice(0, 6)}(d${n.depth})`);
   step('tree ' + tree.join(' '));
+  { const n0 = host.nodes.get(ls[0].p.peer.id); step('norelay #0 canRelay=' + (n0 && n0.canRelay) + ' children=' + (n0 && n0.children) + ' parentOfOthers=' + [...host.nodes.values()].filter((n) => n.parent === ls[0].p.peer.id).length + ((n0 && n0.canRelay === false && n0.children === 0) ? ' (NORELAY OK)' : ' (NORELAY VIOLATION!)')); }
   step('listeners ' + ls.map((L) => `#${L.i}:${L.status} rms=${rms(L.an).toFixed(3)} L=${L.anL ? peakHz(L.anL) : '-'}Hz R=${L.anR ? peakHz(L.anR) : '-'}Hz meta=${L.meta && L.meta.title} n=${L.count}`).join(' | '));
   // drop a relay node and check its children recover
   const relayId = [...host.nodes.values()].find((n) => n.children > 0)?.id;

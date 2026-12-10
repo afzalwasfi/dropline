@@ -1,0 +1,199 @@
+package com.dropline.autodj.data
+
+import com.dropline.autodj.state.ItemStatus
+import com.dropline.autodj.youtube.YtItem
+import com.dropline.core.engine.Settings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class QueueModelTest {
+    private var now = 1_000_000L
+    private val m = QueueModel({ now }, Random(1))
+    private val plain = Settings(smart = false)
+
+    private fun ready(vararg bpms: Double): List<Item> = bpms.mapIndexed { i, b ->
+        m.addYt("id%08d".format(i) + "xyz".take(3), "T$i", "ch", null).also { m.ready(it, TestTracks.analysis(bpm = b)) }
+    }
+
+    @Test fun pipelinePicksQueuedInOrderAndBacksOff() {
+        val a = m.addYt("aaaaaaaaaaa", "A", "c", null)
+        val b = m.addYt("bbbbbbbbbbb", "B", "c", null)
+        assertEquals(a, m.nextToProcess())
+        a.status = ItemStatus.DOWNLOADING
+        assertEquals(b, m.nextToProcess())
+        // first failure -> queued again with 10 s backoff (5 s * 2^1), then 20 s, then error
+        assertEquals(10_000L, m.processFailed(a, "boom"))
+        assertEquals(ItemStatus.QUEUED, a.status)
+        b.status = ItemStatus.DOWNLOADING
+        assertNull("still in its retry window", m.nextToProcess())
+        now += 10_001
+        assertEquals(a, m.nextToProcess())
+        assertEquals(20_000L, m.processFailed(a, "boom"))
+        assertNull(m.processFailed(a, "boom"))
+        assertEquals(ItemStatus.ERROR, a.status)
+        assertTrue(m.log.first().isError)
+        assertTrue(m.log.first().text.startsWith("Skipped “A”"))
+    }
+
+    @Test fun nonRetryableFailsImmediately() {
+        val a = m.addYt("aaaaaaaaaaa", "A", "c", null)
+        assertNull(m.processFailed(a, "This video is unavailable", retryable = false))
+        assertEquals(ItemStatus.ERROR, a.status)
+    }
+
+    @Test fun resolvedReplacesPlaceholderInPlaceAndDedupes() {
+        val first = m.addYt("aaaaaaaaaaa", "A", "c", null)
+        val ph = m.addPlaceholder("some playlist")
+        val last = m.addYt("zzzzzzzzzzz", "Z", "c", null)
+        val n = m.resolved(ph, listOf(YtItem("aaaaaaaaaaa", "A again"), YtItem("bbbbbbbbbbb", "B"), YtItem("bbbbbbbbbbb", "B dup"), YtItem("ccccccccccc", "C")))
+        assertEquals(2, n)
+        assertEquals(listOf("A", "B", "C", "Z"), m.items.map { it.title })
+        assertEquals(first, m.items.first()); assertEquals(last, m.items.last())
+    }
+
+    @Test fun pickNextPrefersPinnedThenQueueOrder() {
+        val (a, b, c) = ready(120.0, 124.0, 128.0)
+        assertEquals(a, m.pickNext(null, null, plain, replay = false))
+        m.togglePin(c.uid)
+        assertEquals(c, m.pickNext(a.uid, a.analysis, plain, replay = false))
+        // only one pin at a time
+        m.togglePin(b.uid)
+        assertFalse(c.pinned); assertTrue(b.pinned)
+        assertEquals(b, m.pickNext(a.uid, a.analysis, plain, replay = false))
+    }
+
+    @Test fun pickNextSkipsItemsInRetryWindow() {
+        val (a, b) = ready(120.0, 124.0)
+        m.onLoadError(a.uid, "decode failed")
+        assertEquals(ItemStatus.READY, a.status)
+        assertEquals(b, m.pickNext(null, null, plain, replay = false))
+        now += 8_001
+        assertEquals(a, m.pickNext(null, null, plain, replay = false))
+        m.onLoadError(a.uid, "x"); m.onLoadError(a.uid, "x")
+        assertEquals(ItemStatus.ERROR, a.status)
+    }
+
+    @Test fun smartPickPrefersTheBetterMatch() {
+        val cur = m.addYt("ccccccccccc", "cur", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0, keyPc = 9)) }
+        m.addYt("ddddddddddd", "far", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 90.0, keyPc = 2, mode = "major", energy = 0.2)) }
+        val good = m.addYt("eeeeeeeeeee", "close", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 125.0, keyPc = 9)) }
+        assertEquals(good, m.pickNext(cur.uid, cur.analysis, Settings(smart = true), replay = false))
+    }
+
+    @Test fun replayStartsAFreshPassHoldingBackOnlyTheLastTrack() {
+        val items = ready(120.0, 121.0, 122.0, 123.0, 124.0)
+        // play everything: 0..3 played, 4 playing
+        for (i in 0 until 4) { m.onTrackStart(items[i].uid, if (i > 0) items[i - 1].uid else null, null); now += 1000 }
+        m.onTrackStart(items[4].uid, items[3].uid, null)
+        assertNull("no candidates without replay", m.pickNext(items[4].uid, items[4].analysis, plain, replay = false))
+        val pick = m.pickNext(items[4].uid, items[4].analysis, plain, replay = true)
+        assertNotNull(pick)
+        // last played (items[3]) is held back, the playing one is excluded, the others are fresh again
+        assertEquals(items[0], pick)
+        assertTrue(items[3].played)
+        assertFalse(items[0].played); assertEquals(ItemStatus.READY, items[1].status)
+        assertTrue(m.log.any { it.text.startsWith("Queue finished") })
+    }
+
+    @Test fun replayWithFewTracksHoldsNothingBack() {
+        val (a, b) = ready(120.0, 121.0)
+        m.onTrackStart(a.uid, null, null)
+        m.onTrackStart(b.uid, a.uid, null)
+        assertEquals(a, m.pickNext(b.uid, b.analysis, plain, replay = true))
+    }
+
+    @Test fun avoidAfterExcludesTheRerolledTrackAfterThatCurrentTrackOnly() {
+        val (cur, a, b) = ready(120.0, 121.0, 122.0)
+        a.avoidAfter = cur.uid
+        assertEquals(b, m.pickNext(cur.uid, cur.analysis, plain, replay = false))
+        cur.played = true; cur.status = ItemStatus.PLAYED
+        assertEquals("after another track it's fine again", a, m.pickNext(b.uid, b.analysis, plain, replay = false))
+    }
+
+    @Test fun prefetchedPickIsReusedWhileValid() {
+        val (cur, a, b) = ready(120.0, 121.0, 122.0)
+        m.prefetch = cur.uid to b.uid
+        assertEquals(b, m.pickNext(cur.uid, cur.analysis, plain, replay = false))
+        assertNull("consumed", m.prefetch)
+        // invalid: another item got pinned meanwhile
+        m.prefetch = cur.uid to b.uid
+        m.togglePin(a.uid)
+        assertEquals(a, m.pickNext(cur.uid, cur.analysis, plain, replay = false))
+        m.togglePin(a.uid)
+        // invalid: re-rolled away from / in a retry window / for another current track
+        m.prefetch = cur.uid to b.uid; b.avoidAfter = cur.uid
+        assertEquals(a, m.pickNext(cur.uid, cur.analysis, plain, replay = false))
+        b.avoidAfter = null
+        m.prefetch = cur.uid to b.uid; m.onLoadError(b.uid, "x")
+        assertEquals(a, m.pickNext(cur.uid, cur.analysis, plain, replay = false))
+        now += 9_000
+        m.prefetch = a.uid to b.uid
+        assertEquals(cur, m.pickNext(null, null, plain, replay = false).also { m.prefetch = null })
+    }
+
+    @Test fun eventsDriveStatuses() {
+        val (a, b) = ready(120.0, 121.0)
+        m.togglePin(a.uid)
+        m.onTrackStart(a.uid, null, null)
+        assertEquals(ItemStatus.PLAYING, a.status); assertFalse(a.pinned)
+        assertTrue(m.log.first().text.startsWith("▶ T0"))
+        m.onPlanned("T0", b.uid, "Beatmatched 8-bar blend", "8A→8A", "120.0→121.0 BPM")
+        assertEquals(ItemStatus.NEXT, b.status)
+        m.onPlanCancelled(b.uid)
+        assertEquals(ItemStatus.READY, b.status)
+        m.onPlanned("T0", b.uid, "x", "k", "b")
+        m.onTrackStart(b.uid, a.uid, "x")
+        assertEquals(ItemStatus.PLAYED, a.status); assertTrue(a.played)
+        assertEquals(ItemStatus.PLAYING, b.status)
+        m.markPlayed(b.uid)
+        assertEquals(ItemStatus.PLAYED, b.status)
+    }
+
+    @Test fun shouldReplanOnlyForAClearlyBetterCandidateOncePerTrack() {
+        val s = Settings(smart = true)
+        val cur = m.addYt("ccccccccccc", "cur", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0)) }
+        val meh = m.addYt("ddddddddddd", "meh", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 100.0, keyPc = 2, mode = "major", energy = 0.2)) }
+        meh.status = ItemStatus.NEXT
+        assertFalse(m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, s))
+        m.addYt("eeeeeeeeeee", "great", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0)) }
+        assertTrue(m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, s))
+        assertFalse("only once per outgoing track", m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, s))
+        assertFalse(m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, Settings(smart = false)))
+    }
+
+    @Test fun clearPlayedKeepsTracksOnDeck() {
+        val (a, b, c) = ready(120.0, 121.0, 122.0)
+        a.played = true; a.status = ItemStatus.PLAYED
+        b.played = true; b.status = ItemStatus.PLAYED
+        c.status = ItemStatus.ERROR
+        assertEquals(2, m.clearPlayed(onDeck = setOf(b.uid)))
+        assertEquals(listOf(b), m.items)
+    }
+
+    @Test fun pinningAPlayedTrackMakesItPlayableAgain() {
+        val (a) = ready(120.0)
+        a.played = true; a.status = ItemStatus.PLAYED
+        assertTrue(m.togglePin(a.uid))
+        assertEquals(ItemStatus.READY, a.status); assertFalse(a.played)
+        assertFalse(m.togglePin(a.uid))
+    }
+
+    @Test fun logIsNewestFirstAndCapped() {
+        repeat(250) { m.log("line $it") }
+        assertEquals(QueueModel.MAX_LOG, m.log.size)
+        assertEquals("line 249", m.log.first().text)
+    }
+
+    @Test fun cleanTitleLikeTheWebApp() {
+        assertEquals("Levels", cleanTitle("Levels (Official Video)"))
+        assertEquals("Song", cleanTitle("Song | Channel Name"))
+        assertEquals("Song", cleanTitle("Song [Official Audio]"))
+        assertEquals("Bold", cleanTitle("𝐁𝐨𝐥𝐝"))   // 𝐁𝐨𝐥𝐝
+        assertEquals("(Official Video)", cleanTitle("(Official Video)"))
+    }
+}

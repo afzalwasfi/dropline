@@ -16,18 +16,18 @@ analyser are line-by-line ports of `web/engine.js`, `web/planner.js`, `web/analy
 | `:core` (Kotlin/JVM, no Android deps) | models, analyser, planner, mix engine, DSP | JUnit on the PC: `gradle :core:test` |
 | `:app` (Android) | UI, playback service, decoding, YouTube, library/queue, Listen Together | `gradle :app:assembleDebug` (+ emulator if available) |
 
-## Packages and owners (one owner per package — don't edit other packages, coordinate instead)
+## Packages
 
-| Package / path | Owner | Contents |
-|---|---|---|
-| `core/.../model` | **lead** (contract) | `Analysis`, `Track`, `Pcm`, `MixTrack` |
-| `core/.../engine/EngineApi.kt` | **lead** (contract) | `MixEngine`, `EngineHooks`, events, snapshots, `Style`, `Settings`, `TrackAnalyzer` |
-| `core/.../analysis` | analyser agent | `DropLineAnalyzer : TrackAnalyzer`, `Preprocess` (downmix + resample to 22050 + K-weighting), `Resampler` (shared, high quality), FFT utils |
-| `core/.../engine` (rest) | engine agent | `DropLineEngine : MixEngine`, `Planner` (port of planner.js), `Automation` (Web-Audio AudioParam semantics), `Biquad`, `Deck`, echo, reverb, limiter |
-| `app/.../state/AppContract.kt` | **lead** (contract) | `AppState`, `QueueItem`, `DropLineController` |
-| `app/.../data`, `playback`, `decode`, `youtube`, `audio`, `DropLineApp.kt`, `AndroidManifest.xml`, `app/build.gradle`, `app/src/main/python` | platform agent | queue/library pipeline, `DropLineController` impl, Media3 service, MediaCodec decoding, yt-dlp bridge, AudioTrack output |
-| `app/.../ui`, `MainActivity.kt`, `res/` (except launcher icons) | UI agent | Compose screens, theme, visualiser, waveforms |
-| `app/.../party`, `web/party.js`, `web/listen.html` | party agent | Listen Together (native host + join, interoperable with the web version) |
+| Package / path | Contents |
+|---|---|
+| `core/.../model` | `Analysis`, `Track`, `Pcm`, `MixTrack` |
+| `core/.../engine/EngineApi.kt` | `MixEngine`, `EngineHooks`, events, snapshots, `Style`, `Settings`, `TrackAnalyzer` |
+| `core/.../analysis` | `DropLineAnalyzer : TrackAnalyzer`, `Preprocess` (downmix + resample to 22050 + K-weighting), `Resampler` (shared, high quality), FFT utils |
+| `core/.../engine` (rest) | `DropLineEngine : MixEngine`, `Planner` (port of planner.js), `Automation` (Web-Audio AudioParam semantics), `Biquad`, `Deck`, echo, reverb, limiter |
+| `app/.../state/AppContract.kt` | `AppState`, `QueueItem`, `DropLineController` |
+| `app/.../data`, `playback`, `decode`, `youtube`, `audio`, `DropLineApp.kt`, `AndroidManifest.xml`, `app/build.gradle`, `app/src/main/python` | queue/library pipeline, `DropLineController` impl, Media3 service, MediaCodec decoding, yt-dlp bridge, AudioTrack output |
+| `app/.../ui`, `MainActivity.kt`, `res/` (except launcher icons) | Compose screens, theme, visualiser, waveforms |
+| `app/.../party`, `web/party.js`, `web/listen.html` | Listen Together (native host + join, interoperable with the web version) |
 
 ## Key decisions
 
@@ -35,7 +35,7 @@ analyser are line-by-line ports of `web/engine.js`, `web/planner.js`, `web/analy
   clock with sample-accurate parameter automation (`Automation` reproduces Web Audio's
   `setValueAtTime / linearRampToValueAtTime / exponentialRampToValueAtTime /
   cancelScheduledValues / cancelAndHoldAtTime`), exactly like the JS engine does on the
-  AudioContext clock. The control logic (`tick()`, every ~50 ms) runs on a control thread and
+  AudioContext clock. The control logic (`tick()`, every 100 ms on the phone) runs on a control thread and
   takes a lock shared with `render()`; `render()` must never block on I/O or allocate per call.
 - **Sample rate**: the app opens `AudioTrack` at the device's native output rate
   (`AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE`, usually 48000) and decodes every track to that rate
@@ -60,13 +60,4 @@ Tests find the folder via the system property `dropline.fixtures`.
 
 ## Build
 
-```
-set JAVA_HOME=C:\Users\FreshUser\android-tools\jdk
-set ANDROID_HOME=C:\Users\FreshUser\android-tools\sdk
-C:\Users\FreshUser\android-tools\gradle\bin\gradle.bat :core:test        (JVM tests)
-C:\Users\FreshUser\android-tools\gradle\bin\gradle.bat :app:assembleDebug
-android\build-apk.bat                                                       (builds + copies ..\DropLine.apk)
-```
-
-Several agents share this project: Gradle may wait on locks held by another build — that is
-normal; don't delete `.gradle/` or `build/` folders other agents may be using.
+See [`README-android.md`](README-android.md).

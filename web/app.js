@@ -220,7 +220,7 @@ function engineHooks() {
       if (type === 'trackstart') {
         const it = d.item;
         setTimeout(() => {
-          if (!engine || !engine.cur || engine.cur.item !== it || engine.plan) return;
+          if (!engine || !engine.cur || engine.cur.item !== it || (engine.plan && !engine.plan.swapped)) return;
           const pick = hooks.choose(it);
           if (!pick) return;
           prefetch = { after: it, pick };

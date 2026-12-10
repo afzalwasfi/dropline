@@ -44,6 +44,8 @@ data class AppState(
     val statusText: String = "Add music, then press Start",
     val log: List<LogLine> = emptyList(),         // newest first, capped
     val party: PartyUi = PartyUi(),
+    val volume: Float = 0.9f,                     // saved output volume 0..1
+    val mixDetail: String? = null,                // mix-card line when no transition is planned
 )
 
 /** Human-readable view of the current/next transition for the mix card. */
@@ -63,6 +65,7 @@ data class PartyUi(
     val joining: Boolean = false,
     val status: String? = null,
     val error: String? = null,
+    val meta: PartyMeta? = null,      // what the host is playing (while joined as a listener)
 )
 
 interface DropLineController {
