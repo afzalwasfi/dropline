@@ -136,6 +136,15 @@ class QueueModelTest {
         assertEquals(cur, m.pickNext(null, null, plain, replay = false).also { m.prefetch = null })
     }
 
+    /** The first track decoded while waiting for Start is the one Start plays (curUid == null, avoidAfter == null). */
+    @Test fun firstTrackPickedBeforeStartIsReused() {
+        val (a, _, c) = ready(120.0, 121.0, 122.0)
+        assertEquals("plain order would start with the first", a, m.choose(null, null, plain, replay = false))
+        m.prefetch = QueueModel.BEFORE_START to c.uid
+        assertEquals(c, m.pickNext(null, null, plain, replay = false))
+        assertNull("consumed", m.prefetch)
+    }
+
     @Test fun eventsDriveStatuses() {
         val (a, b) = ready(120.0, 121.0)
         m.togglePin(a.uid)

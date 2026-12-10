@@ -146,7 +146,7 @@ class QueueModel(
             prefetch = null
             val it = find(pf.second)
             if (it != null && it.analysis != null && it.status == ItemStatus.READY && !it.played && it.uid != curUid &&
-                it.retryAt <= clock() && it.avoidAfter != curUid && items.none { o -> o.pinned && o !== it }) { prefetchHits++; return it }
+                it.retryAt <= clock() && !(curUid != null && it.avoidAfter == curUid) && items.none { o -> o.pinned && o !== it }) { prefetchHits++; return it }
         }
         return choose(curUid, curAnalysis, settings, replay)
     }
