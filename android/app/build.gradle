@@ -14,17 +14,23 @@ android {
         applicationId = "com.dropline.autodj"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.1.1"
         ndk {
             // Chaquopy's Python 3.12 runtime is 64-bit only.
-            abiFilters "arm64-v8a", "x86_64"
+            // Phones are arm64; x86_64 is only for the emulator / ChromeOS: gradle -Pabis=x86_64 (or "arm64-v8a,x86_64")
+            abiFilters(*((project.findProperty("abis") ?: "arm64-v8a").toString().split(",")))
         }
     }
 
     buildTypes {
         release {
-            minifyEnabled = false
+            // Same key as the earlier (debug-signed) releases, so the app installs over them; but non-debuggable
+            // and compiled for speed.
+            signingConfig = signingConfigs.debug
+            minifyEnabled = (project.findProperty("minify") ?: "false").toString().toBoolean()
+            shrinkResources = minifyEnabled
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
 

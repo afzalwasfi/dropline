@@ -45,7 +45,7 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 |---|---|---|
 | 🪟 **Windows** | `DropLine-Setup.exe` | Per-user install with Start Menu and Desktop shortcuts. No Python needed |
 | 🪟 Windows (portable) | `DropLine.exe` | Run it from anywhere |
-| 🤖 **Android** | `DropLine.apk` | Native app (Android 8+). Keeps mixing with the screen off, with media controls on the lock screen |
+| 🤖 **Android** | `DropLine.apk` | Native app for 64-bit phones (Android 8+, arm64). Keeps mixing with the screen off, with media controls on the lock screen |
 
 > **Windows SmartScreen:** the builds aren't code-signed, so click **More info → Run anyway**.
 >
