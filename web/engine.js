@@ -52,6 +52,11 @@ function makeIR(ctx, sec) {
   return b;
 }
 
+// isolator mid/high crossover (Hz)
+const XO_HIGH = 4000;
+// blend mid (vocal) levels: incoming during the lead-in (1st half, 2nd half), outgoing after the swap
+const MID_IN_1 = 0.1, MID_IN_2 = 0.16, MID_OUT = 0.06;
+
 class Deck {
   constructor(eng, name) {
     this.eng = eng; this.name = name;
@@ -61,10 +66,11 @@ class Deck {
     const chain = (...n) => { for (let i = 0; i < n.length - 1; i++) n[i].connect(n[i + 1]); return n[n.length - 1]; };
     this.trim = ctx.createGain();
     this.low = ctx.createGain(); this.mid = ctx.createGain(); this.high = ctx.createGain();
-    // Linkwitz-Riley style isolator (true kills, like a DJ mixer)
+    // Linkwitz-Riley style isolator (true kills, like a DJ mixer). The mid band reaches 4 kHz so it holds
+    // nearly all of a lead vocal (body + presence): killing the mids takes the vocal out, hats stay
     chain(this.trim, bq('lowpass', 220), bq('lowpass', 220), this.low);
-    chain(this.trim, bq('highpass', 220), bq('highpass', 220), bq('lowpass', 2600), bq('lowpass', 2600), this.mid);
-    chain(this.trim, bq('highpass', 2600), bq('highpass', 2600), this.high);
+    chain(this.trim, bq('highpass', 220), bq('highpass', 220), bq('lowpass', XO_HIGH), bq('lowpass', XO_HIGH), this.mid);
+    chain(this.trim, bq('highpass', XO_HIGH), bq('highpass', XO_HIGH), this.high);
     this.sum = ctx.createGain();
     this.low.connect(this.sum); this.mid.connect(this.sum); this.high.connect(this.sum);
     this.hpf = bq('highpass', 10, 1.5); this.lpf = bq('lowpass', this.nyq, 1.5);
@@ -351,10 +357,11 @@ export class Engine {
     const ramp = (prm, t1, v) => prm.linearRampToValueAtTime(v, t1);
     ramp(I.fader.gain, tQ, 1); ramp(I.high.gain, tQ, 1); ramp(I.hpf.frequency, tQ, 10);
     I.low.gain.setValueAtTime(0, tQ - 0.02); ramp(I.low.gain, tQ + 0.04, 1);
-    ramp(I.mid.gain, tQ + beat, 1);
+    // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
+    curve(I.mid.gain, tQ, tQ + beat * 0.5, MID_IN_2, 1, 'smooth', 6);
     const tEnd = tQ + 4 * beat;
     O.low.gain.setValueAtTime(1, tQ - 0.02); ramp(O.low.gain, tQ + 0.04, 0);
-    ramp(O.mid.gain, tQ + beat, 0.35);
+    curve(O.mid.gain, tQ, tQ + beat * 0.5, 0.85, MID_OUT, 'smooth', 6);
     O.hpf.frequency.setValueAtTime(10, tQ); O.hpf.frequency.exponentialRampToValueAtTime(600, tEnd);
     curve(O.fader.gain, tQ, tEnd, 1, 0, 'out', 10);
     let tFree = tEnd + 0.3;
@@ -442,9 +449,10 @@ export class Engine {
     if (Math.abs(rLast - 1) > 0.002) inDeck.rampRate(tEnd + 0.01, tEnd + 0.01 + glideSec, 1);
 
     // ---- mixer automation: a 3-phase constant-power EQ blend (how club DJs do it)
-    //  1) incoming fades in on hats & percussion only: bass killed, mids low, low-cut opening
-    //  2) second half: mids cross over gradually so there are never two full vocals at once
-    //  3) bass swap exactly on the downbeat, incoming takes the mids, outgoing fades (equal power) under a rising low-cut
+    //  1) incoming fades in on hats & percussion only: bass killed, mids (= its vocal) held right down, low-cut opening
+    //  2) second half: the outgoing makes a little room, the incoming's mids only creep up
+    //  3) on the downbeat the bass AND the mids swap together: the outgoing vocal is out within half a beat as the
+    //     incoming one comes in, so two lead vocals are never up at once; the outgoing fades under a rising low-cut
     const tS0 = t0;
     const barSec = (tSw - tS0) / L, beat = barSec / 4;
     const tIn = tS0 - pre;
@@ -453,8 +461,8 @@ export class Engine {
     const ride = rideDb(A, S, B, E);
     I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tIn - 0.01);
     if (ride) { I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tEnd); I.trim.gain.linearRampToValueAtTime(dbToLin(B.gainDb), tEnd + 8 * barSec); }
-    const m1 = drumsOnly ? 0.05 : 0.25, m2 = drumsOnly ? 0.12 : 0.62, h2 = drumsOnly ? 0.95 : 0.9;
-    const oM = drumsOnly ? 0.85 : 0.7;
+    const m1 = drumsOnly ? 0.05 : MID_IN_1, m2 = drumsOnly ? 0.08 : MID_IN_2, h2 = drumsOnly ? 0.95 : 0.9;
+    const oM = drumsOnly ? 0.9 : 0.85;
     curve(I.fader.gain, tIn, tHalf, 0, 1, 'in');
     I.low.gain.setValueAtTime(0, tIn);
     I.mid.gain.setValueAtTime(m1, tIn);
@@ -467,9 +475,10 @@ export class Engine {
     // bass swap on the downbeat (one kick + one bassline at a time, always)
     O.low.gain.setValueAtTime(1, tSw - 0.02); O.low.gain.linearRampToValueAtTime(0, tSw + 0.04);
     I.low.gain.setValueAtTime(0, tSw - 0.02); I.low.gain.linearRampToValueAtTime(1, tSw + 0.04);
-    curve(I.mid.gain, tSw, tSw + beat * (drumsOnly ? 2 : 1), m2, 1, 'smooth', 6);
+    // mid (vocal) swap on the same downbeat
+    curve(I.mid.gain, tSw, tSw + beat * 0.5, m2, 1, 'smooth', 6);
     curve(I.high.gain, tSw, tSw + beat * 2, h2, 1, 'smooth', 4);
-    curve(O.mid.gain, tSw, tSw + barSec, oM, 0.35, 'smooth', 6);
+    curve(O.mid.gain, tSw, tSw + beat * 0.5, oM, MID_OUT, 'smooth', 6);
     expRamp(O.hpf.frequency, tSw, tEnd, 10, F <= 2 ? 700 : 380);
     curve(O.fader.gain, tSw, tEnd, 1, 0, 'out', 16);
     let tFree = tEnd + 0.3;
