@@ -68,6 +68,7 @@ class DropLineControllerImpl(
     @Volatile private var party: PartyApi? = null
     private var lastPartyCode: String? = null
     @Volatile private var wasListening = false
+    @Volatile private var interrupted = false
     /** Joined someone else's Listen Together session (local mix paused, WebRTC audio playing). */
     fun isListening(): Boolean = party?.state?.value?.joining == true
 
@@ -135,6 +136,7 @@ class DropLineControllerImpl(
             )
         }
         _state.value = st
+        warmFirstTrack()
     }
 
     override fun engineSnapshot(): EngineSnapshot? = engine?.snapshot()
@@ -317,6 +319,30 @@ class DropLineControllerImpl(
         }
     }
 
+    @Volatile private var warming = false
+
+    /**
+     * Before Start: pick the first track and decode it into the PCM cache as soon as one is ready, so
+     * pressing Start plays straight away instead of waiting for a whole-file decode (seconds on a phone).
+     */
+    private fun warmFirstTrack() {
+        if (engine != null || warming) return
+        val rate = host.outputRate ?: return
+        val pick = synchronized(lock) {
+            val pf = model.prefetch
+            if (pf != null && pf.first == QueueModel.BEFORE_START && model.find(pf.second)?.status == ItemStatus.READY) return
+            val it = model.choose(null, null, settings, replay) ?: return
+            model.prefetch = QueueModel.BEFORE_START to it.uid
+            it.toTrack()
+        }
+        warming = true
+        scope.launch {
+            try { pcm.get(pick.uid) { source.loadPcm(pick, rate) } }
+            catch (c: CancellationException) { throw c } catch (_: Throwable) {}
+            finally { warming = false }
+        }
+    }
+
     // ================================================================ transport
     override fun playPause() {
         val e = engine
@@ -339,8 +365,9 @@ class DropLineControllerImpl(
 
     /** Also used by the media session / audio focus / headset (TransportListener). */
     override fun setPlaying(play: Boolean) {
-        // while listening to a party, "pause" (notification, focus loss, headphones out) leaves it
+        // while listening to a party, "pause" (notification, headphones out, another app took over) leaves it
         if (isListening()) { if (!play) leaveParty(); return }
+        interrupted = false
         val e = engine
         if (e == null) { if (play) startEngine(); return }
         if (play && !e.isRunning) { e.resume(); host.onTransport(true, this) }
@@ -351,6 +378,19 @@ class DropLineControllerImpl(
     override fun setDucked(ducked: Boolean) {
         this.ducked = ducked
         engine?.setVolume(effectiveVolume())
+        applyListenVolume()
+    }
+
+    /** A call or the voice assistant: mute a party stream (and keep the session), or pause the local mix. */
+    override fun setInterrupted(interrupted: Boolean) {
+        if (isListening()) { this.interrupted = interrupted; applyListenVolume(); return }
+        this.interrupted = false
+        setPlaying(!interrupted)
+    }
+
+    private fun applyListenVolume() {
+        val p = party ?: return
+        runCatching { p.setListenVolume(if (interrupted) 0f else effectiveVolume()) }
     }
 
     private fun effectiveVolume() = volume * (if (ducked) 0.25f else 1f)
@@ -384,6 +424,7 @@ class DropLineControllerImpl(
     override fun setVolume(v: Float) {
         volume = v.coerceIn(0f, 1f)
         engine?.setVolume(effectiveVolume())
+        applyListenVolume()
         saveSettings()
     }
 
@@ -475,6 +516,7 @@ class DropLineControllerImpl(
                         pushPartyMeta()
                     }
                     if (!ui.hosting) lastPartyCode = null
+                    if (!wasListening && ui.joining) { interrupted = false; applyListenVolume(); host.onTransport(true, this@DropLineControllerImpl) }
                     if (wasListening && !ui.joining && engine?.isRunning != true) host.onTransport(false, this@DropLineControllerImpl)
                     wasListening = ui.joining
                     requestPublish()
@@ -497,9 +539,7 @@ class DropLineControllerImpl(
 
     override fun joinParty(code: String) {
         engine?.let { if (it.isRunning) it.pause() }   // don't play two mixes at once
-        ensureParty().join(code)
-        wasListening = true
-        host.onTransport(true, this)                  // foreground media service + locks so it keeps playing with the screen off
+        ensureParty().join(code)                      // once joined, the party collector starts the media service + locks
         requestPublish()
     }
 

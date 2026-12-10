@@ -346,7 +346,7 @@ fun BigPlayButton(running: Boolean, size: Dp, label: String? = null, onClick: ()
 
 @Composable
 private fun VolumeRow(controller: DropLineController, saved: Float) {
-    var vol by rememberSaveable { mutableFloatStateOf(saved) }
+    var vol by remember(saved) { mutableFloatStateOf(saved) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = DL.Dim, modifier = Modifier.size(20.dp))
         Slider(

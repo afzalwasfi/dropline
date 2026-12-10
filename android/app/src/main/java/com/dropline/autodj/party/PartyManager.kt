@@ -105,7 +105,7 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
     }
 
     /** Listener volume 0..1 (WebRTC playout gain). */
-    fun setListenVolume(v: Float) = post { listenVolume = v.coerceIn(0f, 1f); listener?.applyVolume() }
+    override fun setListenVolume(v: Float) = post { listenVolume = v.coerceIn(0f, 1f); listener?.applyVolume() }
 
     // ---------------------------------------------------------------- host
     private inner class HostSession : RelayTree.Out, RtcPeer.Events {

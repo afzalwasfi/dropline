@@ -124,5 +124,7 @@ interface PartyApi {
     fun join(code: String)
     fun leave()
     fun setMeta(meta: PartyMeta)
+    /** Volume of the stream heard while joined as a listener, 0..1. */
+    fun setListenVolume(v: Float) {}
     fun release()
 }

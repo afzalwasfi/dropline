@@ -34,6 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class AndroidEngineHost(context: Context) : EngineHost {
     private val app = context.applicationContext
     private val output = AudioOutput(app)
+    override val outputRate: Int get() = output.sampleRate
     private val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val main = Handler(Looper.getMainLooper())
 
@@ -82,11 +83,11 @@ class AndroidEngineHost(context: Context) : EngineHost {
         val l = listener ?: return@OnAudioFocusChangeListener
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> { resumeOnGain = false; l.setDucked(false); l.setPlaying(false) }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (playing) { resumeOnGain = true; l.setPlaying(false) }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (playing) { resumeOnGain = true; l.setInterrupted(true) }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> l.setDucked(true)
             AudioManager.AUDIOFOCUS_GAIN -> {
                 l.setDucked(false)
-                if (resumeOnGain) { resumeOnGain = false; l.setPlaying(true) }
+                if (resumeOnGain) { resumeOnGain = false; l.setInterrupted(false) }
             }
         }
     }

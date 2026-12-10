@@ -142,7 +142,7 @@ class QueueModel(
      */
     fun pickNext(curUid: Long?, curAnalysis: Analysis?, settings: Settings, replay: Boolean): Item? {
         val pf = prefetch
-        if (pf != null && curUid != null && pf.first == curUid) {
+        if (pf != null && pf.first == (curUid ?: BEFORE_START)) {
             prefetch = null
             val it = find(pf.second)
             if (it != null && it.analysis != null && it.status == ItemStatus.READY && !it.played && it.uid != curUid &&
@@ -243,6 +243,8 @@ class QueueModel(
     }
 
     companion object {
+        /** [prefetch] "after" key for the first track, decoded while waiting for Start. */
+        const val BEFORE_START = Long.MIN_VALUE
         const val MAX_ACTIVE = 2
         const val MAX_LOG = 200
     }

@@ -27,7 +27,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 🥁 **Beat-locked sync** | Each beat of the incoming track is phase-locked to the outgoing one, with kick alignment measured at 0–9 ms. Works on tempo-drifting live recordings too |
 | 🎼 **Harmonic mixing** | Key detection in Camelot notation. Clashing keys get a drum-only blend so there are no sour chords |
 | 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it. Hook Party plays 40–50 s of each song, Full Energy plays 30–40 s of only the hottest parts |
-| ⏭️ **Skip, smoothly** | Skip lands on the next bar with a quick echo or filter exit instead of a hard cut. Not keen on the planned next song? Pick another |
+| ⏭️ **Skip, smoothly** | Skip moves on within a few seconds, with a quick echo or filter exit or a sped-up blend instead of a hard cut. Not keen on the planned next song? Pick another |
 | 🧠 **Smart set order** | Chooses the next song by tempo, key and energy flow, and re-plans when a better match finishes loading |
 | 📺 **YouTube built in** | Paste a video link, a playlist link, or just type a song name |
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
@@ -62,7 +62,7 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 |---|---|
 | `Space` | Pause / resume |
 | `N` | **Mix now**: transition at the next phrase |
-| `S` | **Skip**: move on to the next song within a bar or two |
+| `S` | **Skip**: move on to the next song within a few seconds |
 | `⤒` on a song | Play this song next |
 
 ### Set styles
@@ -173,3 +173,5 @@ DropLine is for personal use with music you have the right to play. Downloading 
 [MIT](LICENSE) © 2026 afzalwasfi
 
 Third-party: [PeerJS](https://github.com/peers/peerjs) (MIT, bundled in `web/vendor/`) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense).
+
+The Android app also bundles [Chaquopy](https://chaquo.com/chaquopy/) (MIT), [WebRTC](https://webrtc.org/) via [webrtc-sdk/android](https://github.com/webrtc-sdk/android) (BSD), [OkHttp](https://square.github.io/okhttp/) (Apache 2.0), [AndroidX Media3, Compose and Jetpack libraries](https://developer.android.com/jetpack) (Apache 2.0), [Coil](https://coil-kt.github.io/coil/) (Apache 2.0) and the [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) font (SIL OFL 1.1).

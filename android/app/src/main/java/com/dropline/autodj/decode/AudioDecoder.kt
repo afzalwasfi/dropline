@@ -82,29 +82,17 @@ class AudioDecoder(private val context: Context) {
             var inputDone = false
             var outputDone = false
             var idleSpins = 0
-            while (!outputDone) {
-                if (cancelled()) throw CancellationException("decode cancelled")
-                if (!inputDone) {
-                    val ii = cd.dequeueInputBuffer(5_000)
-                    if (ii >= 0) {
-                        val ib = cd.getInputBuffer(ii)!!
-                        val n = ex.readSampleData(ib, 0)
-                        if (n < 0) {
-                            cd.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            cd.queueInputBuffer(ii, 0, n, ex.sampleTime.coerceAtLeast(0), 0)
-                            ex.advance()
-                        }
-                    }
-                }
-                val oi = cd.dequeueOutputBuffer(info, 5_000)
+            // Feed every free input buffer and drain every ready output buffer without waiting; only block
+            // (briefly) when neither side made progress. Waiting on each buffer in turn caps decoding at
+            // ~2x real time, which made the first track take over a minute to load.
+            fun handleOutput(oi: Int): Boolean {
                 when {
                     oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val of = cd.outputFormat
                         if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         enc = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                        return true
                     }
                     oi >= 0 -> {
                         idleSpins = 0
@@ -120,8 +108,32 @@ class AudioDecoder(private val context: Context) {
                         }
                         cd.releaseOutputBuffer(oi, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                        return true
                     }
-                    oi == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone -> {
+                    else -> return false   // INFO_TRY_AGAIN_LATER (or the deprecated buffers-changed)
+                }
+            }
+            while (!outputDone) {
+                if (cancelled()) throw CancellationException("decode cancelled")
+                var progressed = false
+                while (!inputDone) {
+                    val ii = cd.dequeueInputBuffer(0)
+                    if (ii < 0) break
+                    val ib = cd.getInputBuffer(ii)!!
+                    val n = ex.readSampleData(ib, 0)
+                    if (n < 0) {
+                        cd.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        cd.queueInputBuffer(ii, 0, n, ex.sampleTime.coerceAtLeast(0), 0)
+                        ex.advance()
+                    }
+                    progressed = true
+                }
+                while (!outputDone && handleOutput(cd.dequeueOutputBuffer(info, 0))) progressed = true
+                if (!progressed && !outputDone) {
+                    val oi = cd.dequeueOutputBuffer(info, 5_000)
+                    if (!handleOutput(oi) && inputDone) {
                         if (++idleSpins > 400) outputDone = true   // ~2 s without output after EOS: some decoders never flag it
                     }
                 }
