@@ -1,5 +1,6 @@
 package com.dropline.autodj.data
 
+import kotlin.random.Random
 import com.dropline.autodj.state.AppState
 import com.dropline.autodj.state.ItemStatus
 import com.dropline.autodj.state.PartyApi
@@ -94,7 +95,7 @@ class ControllerEndToEndTest {
     private val host = FakeHost()
     private val party = FakeParty()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val c = DropLineControllerImpl(FakeSource(), store, host, { _, _ -> party }, scope, prefetchDelayMs = 0)
+    private val c = DropLineControllerImpl(FakeSource(), store, host, { _, _ -> party }, scope, prefetchDelayMs = 0, random = Random(7))
 
     @After fun tearDown() { c.release() }
 
@@ -197,7 +198,7 @@ class ControllerEndToEndTest {
     @Test fun interruptionWhileListeningKeepsThePartyAndDoesNotStartTheMix() {
         val lp = ListenerParty()
         val h = FakeHost()
-        val lc = DropLineControllerImpl(FakeSource(), MemStore(), h, { _, _ -> lp }, scope, prefetchDelayMs = 0)
+        val lc = DropLineControllerImpl(FakeSource(), MemStore(), h, { _, _ -> lp }, scope, prefetchDelayMs = 0, random = Random(7))
         try {
             lc.joinParty("ABC123")
             waitFor(what = "listening + foreground") { lc.isListening() && h.transport.lastOrNull() == true }

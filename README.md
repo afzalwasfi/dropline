@@ -29,6 +29,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it. Hook Party plays 40–50 s of each song, Full Energy plays 30–40 s of only the hottest parts |
 | ⏭️ **Skip, smoothly** | Skip moves on within a few seconds, with a quick echo or filter exit or a sped-up blend instead of a hard cut. Not keen on the planned next song? Pick another |
 | 🧠 **Smart set order** | Chooses the next song by tempo, key and energy flow, and re-plans when a better match finishes loading |
+| 🔀 **Shuffle** | On by default: a different order every set, but only songs that mix well with the one playing. Turn it off to play in the order you added |
 | 📺 **YouTube built in** | Paste a video link, a playlist link, or just type a song name |
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
 | 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |

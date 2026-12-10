@@ -26,8 +26,14 @@ class ThreadingSmokeTest {
         val engine = DropLineEngine(44100, hooks)
         val stop = AtomicBoolean(false)
         val audio = Thread {
+            // paced at real time (like an audio device), so track one doesn't play out before the slow load times out
             val buf = FloatArray(1024)
-            while (!stop.get()) { engine.render(buf, 512); Thread.sleep(5) }
+            val w0 = System.nanoTime(); var frames = 0L
+            while (!stop.get()) {
+                engine.render(buf, 512); frames += 512
+                val ahead = frames * 1000 / 44100 - (System.nanoTime() - w0) / 1_000_000
+                if (ahead > 0) Thread.sleep(ahead)
+            }
         }
         audio.start()
         engine.start(); engine.start() // idempotent

@@ -64,6 +64,8 @@ class QueueModel(
     var prefetchHits = 0
     /** Outgoing track uid for which shouldReplan already fired (JS `plan.outgoing.replanned`). */
     private var replannedFor: Long? = null
+    /** Songs that were ready when the current mix was planned. With shuffle only songs that become ready later can re-plan it. */
+    private var readyAtPlan: Set<Long> = emptySet()
 
     fun find(uid: Long) = items.firstOrNull { it.uid == uid }
 
@@ -102,10 +104,14 @@ class QueueModel(
     }
 
     // ------------------------------------------------------------ download + analysis pipeline
-    /** web pump(): next item to prepare (first queued one whose retry time has come). */
-    fun nextToProcess(): Item? {
+    /**
+     * web pump(): next item to prepare (a queued one whose retry time has come): the first, or with
+     * [shuffle] a random one, so a long playlist isn't only ready from the top down.
+     */
+    fun nextToProcess(shuffle: Boolean = false): Item? {
         val now = clock()
-        return items.firstOrNull { it.status == ItemStatus.QUEUED && it.retryAt <= now }
+        val queued = items.filter { it.status == ItemStatus.QUEUED && it.retryAt <= now }
+        return if (shuffle) queued.randomOrNull(random) else queued.firstOrNull()
     }
 
     fun ready(it: Item, a: Analysis) {
@@ -176,12 +182,13 @@ class QueueModel(
         val incoming = find(inUid)
         if (!settings.smart || incoming == null || incoming.pinned || replannedFor == outUid) return false
         val inA = incoming.analysis ?: return false
-        fun sc(i: Item, a: Analysis) = Planner.mixScore(outA, a, settings).total - items.indexOf(i) * 0.004
+        fun sc(i: Item, a: Analysis) = Planner.mixScore(outA, a, settings).total - items.indexOf(i) * (if (settings.shuffle) 0.0 else 0.004)
         val planned = sc(incoming, inA)
         var best = Double.NEGATIVE_INFINITY
         for (i in items) {
             val a = i.analysis ?: continue
             if (i.status != ItemStatus.READY || i.played || i.uid == outUid || i.uid == inUid) continue
+            if (settings.shuffle && i.uid in readyAtPlan) continue // shuffle passed it over on purpose
             best = maxOf(best, sc(i, a))
         }
         if (best > planned + 0.12) { replannedFor = outUid; return true }
@@ -202,6 +209,7 @@ class QueueModel(
     }
 
     fun onPlanned(outTitle: String, inUid: Long, label: String, keys: String, bpms: String) {
+        readyAtPlan = items.filter { it.status == ItemStatus.READY && it.analysis != null }.mapTo(HashSet()) { it.uid }
         log("Planned: ${cleanTitle(outTitle)} → ${find(inUid)?.title?.let(::cleanTitle) ?: "?"}\n$label · $keys · $bpms")
         find(inUid)?.let { if (it.status == ItemStatus.READY || it.status == ItemStatus.PLAYED) it.status = ItemStatus.NEXT }
     }

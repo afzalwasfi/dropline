@@ -85,6 +85,44 @@ class QueueModelTest {
         assertEquals(good, m.pickNext(cur.uid, cur.analysis, Settings(smart = true), replay = false))
     }
 
+    @Test fun shuffleVariesTheFirstSongAndTheDownloadOrder() {
+        val items = ready(120.0, 121.0, 122.0, 123.0, 124.0, 125.0)
+        val shuffle = Settings(smart = true, shuffle = true)
+        val firsts = (1..60).mapNotNull { m.choose(null, null, shuffle, replay = false) }.toSet()
+        assertTrue("first song always ${firsts.map { it.title }}", firsts.size >= 4)
+        assertEquals("without shuffle the set starts at the top", items[0], m.choose(null, null, Settings(smart = true), replay = false))
+        for (it in items) it.status = ItemStatus.QUEUED
+        val loads = (1..60).mapNotNull { m.nextToProcess(shuffle = true) }.toSet()
+        assertTrue("download order not shuffled", loads.size >= 4)
+        assertEquals(items[0], m.nextToProcess())
+    }
+
+    @Test fun shuffleVariesTheOrderButOnlyPicksSongsThatMixWell() {
+        val cur = m.addYt("ccccccccccc", "cur", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0, keyPc = 9)) }
+        val far = m.addYt("ddddddddddd", "far", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 90.0, keyPc = 2, mode = "major", energy = 0.2)) }
+        val good = (0 until 4).map { i ->
+            m.addYt("good%07d".format(i), "good$i", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 123.0 + i, keyPc = 9)) }
+        }
+        val shuffle = Settings(smart = true, shuffle = true)
+        val picks = (1..80).mapNotNull { m.pickNext(cur.uid, cur.analysis, shuffle, replay = false) }
+        assertFalse("shuffle picked a clashing song", far in picks)
+        assertTrue("shuffle should vary between the good matches: ${picks.toSet().map { it.title }}", picks.toSet().size >= 3)
+        assertTrue(picks.all { it in good })
+    }
+
+    @Test fun shuffleDoesNotReplanForSongsItPassedOverOnPurpose() {
+        val cur = m.addYt("ccccccccccc", "cur", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0, keyPc = 9)) }
+        val meh = m.addYt("ddddddddddd", "meh", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 131.0, keyPc = 4, mode = "major")) }
+        val great = m.addYt("eeeeeeeeeee", "great", "c", null).also { m.ready(it, TestTracks.analysis(bpm = 124.0, keyPc = 9)) }
+        val shuffle = Settings(smart = true, shuffle = true)
+        m.onPlanned("cur", meh.uid, "blend", "", "")
+        assertFalse("already ready when the mix was planned", m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, shuffle))
+        val late = m.addYt("fffffffffff", "late", "c", null)
+        m.ready(late, TestTracks.analysis(bpm = 124.0, keyPc = 9))
+        assertTrue("a better song that finished loading later still re-plans", m.shouldReplan(cur.uid, cur.analysis!!, meh.uid, shuffle))
+        assertNotNull(great)
+    }
+
     @Test fun replayStartsAFreshPassHoldingBackOnlyTheLastTrack() {
         val items = ready(120.0, 121.0, 122.0, 123.0, 124.0)
         // play everything: 0..3 played, 4 playing

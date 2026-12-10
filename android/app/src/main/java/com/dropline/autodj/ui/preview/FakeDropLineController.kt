@@ -55,7 +55,7 @@ class FakeDropLineController(
 
     private var scenario = scenario
     private val tracks: List<MixTrack> = FakeSongs.mapIndexed { i, s -> fakeMixTrack(s, (i + 1).toLong()) }
-    private var settings = Settings()
+    private var settings = Settings(shuffle = true)
     private var replay = true
     private var volume = 0.85f
     private var running = scenario == Scenario.LIVE
@@ -325,9 +325,9 @@ class FakeDropLineController(
     }
     override fun pickAnotherNext() { log.add(0, LogLine(System.currentTimeMillis(), "Picked another next track")); refresh() }
     override fun setStyle(style: Style) { settings = settings.copy(style = style); refresh() }
-    override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?) {
+    override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) {
         settings = settings.copy(
-            smart = smart ?: settings.smart, harmonic = harmonic ?: settings.harmonic, fx = fx ?: settings.fx,
+            smart = smart ?: settings.smart, shuffle = shuffle ?: settings.shuffle, harmonic = harmonic ?: settings.harmonic, fx = fx ?: settings.fx,
         )
         if (replay != null) this.replay = replay
         refresh()

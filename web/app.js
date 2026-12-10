@@ -8,7 +8,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const items = [];
 let uidSeq = 1;
 let engine = null;
-const settings = Object.assign({ style: 'hooks', smart: true, harmonic: true, fx: true, replay: true, volume: 0.9 }, JSON.parse(localStorage.getItem('dropline.settings') || '{}'));
+const settings = Object.assign({ style: 'hooks', smart: true, shuffle: true, harmonic: true, fx: true, replay: true, volume: 0.9 }, JSON.parse(localStorage.getItem('dropline.settings') || '{}'));
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|webm|aif|aiff|wma)$/i;
 
 function saveSettings() { localStorage.setItem('dropline.settings', JSON.stringify(settings)); }
@@ -117,8 +117,10 @@ let active = 0;
 const MAX_ACTIVE = 2;
 function pump() {
   while (active < MAX_ACTIVE) {
-    const it = items.find((i) => i.status === 'queued' && !(i.retryAt > Date.now()));
-    if (!it) break;
+    const queued = items.filter((i) => i.status === 'queued' && !(i.retryAt > Date.now()));
+    if (!queued.length) break;
+    // shuffle: load songs in random order, so a long playlist isn't only ready from the top down
+    const it = settings.shuffle ? queued[Math.floor(Math.random() * queued.length)] : queued[0];
     active++;
     it.status = 'checking';
     processItem(it).finally(() => { active--; pump(); renderQueue(); });
@@ -197,11 +199,12 @@ function engineHooks() {
       if (!settings.smart || plan.incoming.item.pinned || plan.outgoing.replanned) return false;
       const cur = plan.outgoing;
       const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
-      const sc = (i) => mixScore(cur.a, i.a, settings).total - items.indexOf(i) * 0.004; // same scoring as chooseNext
+      const sc = (i) => mixScore(cur.a, i.a, settings).total - items.indexOf(i) * (settings.shuffle ? 0 : 0.004); // same scoring as chooseNext
       const planned = sc(plan.incoming.item);
       let best = -Infinity;
       for (const i of items) {
         if (i.status !== 'ready' || i.played || busy.has(i) || i === cur.item || !i.a) continue;
+        if (settings.shuffle && plan.readyAtPlan && plan.readyAtPlan.has(i)) continue; // shuffle passed it over on purpose
         best = Math.max(best, sc(i));
       }
       if (best > planned + 0.12) { plan.outgoing.replanned = true; return true; }
@@ -237,6 +240,7 @@ function engineHooks() {
         d.item.status = 'played'; d.item.played = true; d.item.playedAt = Date.now();
       } else if (type === 'plan') {
         const p = d;
+        p.readyAtPlan = new Set(items.filter((i) => i.status === 'ready' && i.a)); // shuffle: only songs ready later can re-plan
         const A = p.outgoing.a, B = p.incoming.a;
         log(`Planned: ${esc(cleanTitle(p.outgoing.item.title))} → <b>${esc(cleanTitle(p.incoming.item.title))}</b><br><span style="color:var(--dim)">${esc(p.label)} · ${A.key.camelot}→${B.key.camelot} · ${A.bpm.toFixed(1)}→${B.bpm.toFixed(1)} BPM</span>`);
         p.incoming.item.status = 'next';
@@ -374,14 +378,14 @@ document.addEventListener('keydown', (e) => {
 function renderSettings() {
   for (const b of document.querySelectorAll('#styleSeg button')) b.classList.toggle('on', b.dataset.style === settings.style);
   $('#styleDesc').textContent = STYLES[settings.style].desc;
-  $('#optSmart').checked = settings.smart; $('#optHarmonic').checked = settings.harmonic; $('#optFx').checked = settings.fx; $('#optReplay').checked = settings.replay;
+  $('#optSmart').checked = settings.smart; $('#optShuffle').checked = settings.shuffle; $('#optHarmonic').checked = settings.harmonic; $('#optFx').checked = settings.fx; $('#optReplay').checked = settings.replay;
 }
 $('#styleSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   settings.style = b.dataset.style; saveSettings(); renderSettings();
   if (engine) engine.replan();
 });
-for (const [id, key] of [['#optSmart', 'smart'], ['#optHarmonic', 'harmonic'], ['#optFx', 'fx'], ['#optReplay', 'replay']]) {
+for (const [id, key] of [['#optSmart', 'smart'], ['#optShuffle', 'shuffle'], ['#optHarmonic', 'harmonic'], ['#optFx', 'fx'], ['#optReplay', 'replay']]) {
   $(id).addEventListener('change', (e) => { settings[key] = e.target.checked; saveSettings(); if (engine && key !== 'replay') engine.replan(); renderQueue(); });
 }
 renderSettings();
