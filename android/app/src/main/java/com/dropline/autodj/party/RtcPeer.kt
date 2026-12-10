@@ -88,6 +88,7 @@ internal class RtcPeer(
 
     private fun handle(m: PeerJsProtocol.ServerMessage) {
         if (destroyed) return
+        if (m.type != PeerJsProtocol.CANDIDATE) Log.i(TAG, "signal ${m.type} from ${m.src ?: "server"} ${m.connectionId ?: ""}")
         when (m.type) {
             PeerJsProtocol.OPEN -> {
                 val w = openWaiter
@@ -216,6 +217,7 @@ internal class RtcPeer(
             }
             override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) = exec.execute {
                 if (closed) return@execute
+                Log.i(TAG, "$connectionId ice $s")
                 if (s == PeerConnection.IceConnectionState.FAILED || s == PeerConnection.IceConnectionState.CLOSED) {
                     Log.i(TAG, "$connectionId ice $s -> closing"); close()
                 }

@@ -67,6 +67,8 @@ interface Store {
 interface TransportListener {
     fun setPlaying(play: Boolean)
     fun setDucked(ducked: Boolean)
+    /** Short audio-focus loss (call, voice assistant): pause now, resume when it ends. */
+    fun setInterrupted(interrupted: Boolean) = setPlaying(!interrupted)
 }
 
 interface EngineHost {
@@ -75,6 +77,8 @@ interface EngineHost {
     /** Playing state changed (audio focus, media session, wake locks). */
     fun onTransport(playing: Boolean, listener: TransportListener)
     fun release()
+    /** Output sample rate, known before the engine exists (lets the first track be decoded ahead of Start). */
+    val outputRate: Int? get() = null
 }
 
 fun interface PartyFactory {

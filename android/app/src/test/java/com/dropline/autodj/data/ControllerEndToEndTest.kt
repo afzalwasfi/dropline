@@ -180,6 +180,43 @@ class ControllerEndToEndTest {
         assertTrue("skip moved on", state().nowPlaying!!.uid != before)
     }
 
+    private class ListenerParty : PartyApi {
+        override val state = MutableStateFlow(PartyUi())
+        val volumes = CopyOnWriteArrayList<Float>()
+        var left = 0
+        override fun startHost() {}
+        override fun stopHost() {}
+        override fun join(code: String) { state.value = PartyUi(joining = true, code = code, status = "Live") }
+        override fun leave() { left++; state.value = PartyUi() }
+        override fun setMeta(meta: PartyMeta) {}
+        override fun setListenVolume(v: Float) { volumes += v }
+        override fun release() {}
+    }
+
+    /** A phone call while listening mutes the party stream and keeps the session; it never starts the local mix. */
+    @Test fun interruptionWhileListeningKeepsThePartyAndDoesNotStartTheMix() {
+        val lp = ListenerParty()
+        val h = FakeHost()
+        val lc = DropLineControllerImpl(FakeSource(), MemStore(), h, { _, _ -> lp }, scope, prefetchDelayMs = 0)
+        try {
+            lc.joinParty("ABC123")
+            waitFor(what = "listening + foreground") { lc.isListening() && h.transport.lastOrNull() == true }
+            lc.setInterrupted(true)
+            assertTrue("stream muted during the call", lp.volumes.last() == 0f)
+            lc.setInterrupted(false)
+            assertTrue("stream back after the call", lp.volumes.last() > 0f)
+            assertTrue("still in the party", lc.isListening() && lp.left == 0)
+            assertTrue("local mix never created", h.engine == null)
+            lc.setDucked(true)
+            assertTrue("ducked stream", lp.volumes.last() in 0.01f..0.3f)
+            lc.setDucked(false)
+            lc.setPlaying(false)                       // notification pause / headphones out = leave
+            assertTrue("left on explicit pause", lp.left == 1)
+            waitFor(what = "locks released") { h.transport.lastOrNull() == false }
+            assertTrue("local mix still not created", h.engine == null)
+        } finally { lc.release() }
+    }
+
     @Test fun pickAnotherNextRerollsThePlannedTrack() {
         c.addText("x")
         waitFor(what = "ready") { state().queue.count { it.status == ItemStatus.READY } == 5 }
