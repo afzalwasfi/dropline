@@ -169,11 +169,29 @@ def download(vid):
         return p
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "DropLine/1.0"
 
     def log_message(self, fmt, *args):  # keep console clean
         pass
+
+    def _allowed(self, api):
+        """Only DropLine's own page on this PC may use the server. The socket is bound to 127.0.0.1 (no other
+        device can connect); the Host check stops DNS-rebinding pages, and for /api/ the Origin / Sec-Fetch-Site
+        checks stop other websites open in the browser from making DropLine search or download anything."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        if host not in LOCAL_HOSTS:
+            return False
+        if api:
+            origin = self.headers.get("Origin")
+            if origin and (urlparse(origin).hostname or "").lower() not in LOCAL_HOSTS:
+                return False
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
+                return False
+        return True
 
     def _json(self, obj, code=200):
         body = json.dumps(obj).encode("utf-8")
@@ -202,7 +220,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path == "/api/testlog":
+        if not self._allowed(True):
+            return self._json({"error": "forbidden"}, 403)
+        if u.path == "/api/testlog" and os.environ.get("DROPLINE_DEV"):  # dev only: test harness results
             n = int(self.headers.get("Content-Length") or 0)
             data = self.rfile.read(n)
             with open(os.path.join(ROOT, "testlog.json"), "wb") as f:
@@ -228,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if not self._allowed(u.path.startswith("/api/")):
+            return self._json({"error": "forbidden"}, 403)
         try:
             if u.path == "/api/health":
                 return self._json({"ok": True, "ytdlp": bool(yt_dlp),
