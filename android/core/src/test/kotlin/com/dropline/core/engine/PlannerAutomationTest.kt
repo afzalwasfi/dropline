@@ -95,8 +95,8 @@ class PlannerAutomationTest {
         }
         fun chain(vararg f: Biquad): DoubleArray { val l = x.copyOf(); val r = x.copyOf(); for (q in f) q.process(l, r, n); return l }
         val low = chain(Biquad(sr, false, 220.0), Biquad(sr, false, 220.0))
-        val mid = chain(Biquad(sr, true, 220.0), Biquad(sr, true, 220.0), Biquad(sr, false, 2600.0), Biquad(sr, false, 2600.0))
-        val high = chain(Biquad(sr, true, 2600.0), Biquad(sr, true, 2600.0))
+        val mid = chain(Biquad(sr, true, 220.0), Biquad(sr, true, 220.0), Biquad(sr, false, Isolator.XO_HIGH), Biquad(sr, false, Isolator.XO_HIGH))
+        val high = chain(Biquad(sr, true, Isolator.XO_HIGH), Biquad(sr, true, Isolator.XO_HIGH))
         var err = 0.0
         for (i in 0 until n) err = maxOf(err, abs(got[i] - (low[i] * gains[0] + mid[i] * (gains[1] + 1.0) + high[i] * gains[2])))
         assertTrue(err < 1e-7, "isolator error $err")

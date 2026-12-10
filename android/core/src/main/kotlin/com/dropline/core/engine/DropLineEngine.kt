@@ -533,10 +533,11 @@ class DropLineEngine(
         for (d in arrayOf(o, i)) for (prm in d.params) prm.cancelAndHoldAtTime(t)
         i.fader.linearRampToValueAtTime(1.0, tQ); i.high.linearRampToValueAtTime(1.0, tQ); i.hpf.linearRampToValueAtTime(10.0, tQ)
         i.low.setValueAtTime(0.0, tQ - 0.02); i.low.linearRampToValueAtTime(1.0, tQ + 0.04)
-        i.mid.linearRampToValueAtTime(1.0, tQ + beat)
+        // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
+        curve(i.mid, tQ, tQ + beat * 0.5, MID_IN_2, 1.0, "smooth", 6)
         val tEnd = tQ + 4 * beat
         o.low.setValueAtTime(1.0, tQ - 0.02); o.low.linearRampToValueAtTime(0.0, tQ + 0.04)
-        o.mid.linearRampToValueAtTime(0.35, tQ + beat)
+        curve(o.mid, tQ, tQ + beat * 0.5, 0.85, MID_OUT, "smooth", 6)
         o.hpf.setValueAtTime(10.0, tQ); o.hpf.exponentialRampToValueAtTime(600.0, tEnd)
         curve(o.fader, tQ, tEnd, 1.0, 0.0, "out", 10)
         var tFree = tEnd + 0.3
@@ -644,8 +645,10 @@ class DropLineEngine(
         val ride = rideDb(A, S, B, E)
         I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tIn - 0.01)
         if (ride != 0.0) { I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tEnd); I.trim.linearRampToValueAtTime(dbToLin(B.gainDb), tEnd + 8 * barSec) }
-        val m1 = if (drumsOnly) 0.05 else 0.25; val m2 = if (drumsOnly) 0.12 else 0.62; val h2 = if (drumsOnly) 0.95 else 0.9
-        val oM = if (drumsOnly) 0.85 else 0.7
+        // vocal-safe (JS): the incoming's mids (its vocal) stay right down through the lead-in, then the bass AND the
+        // mids swap together on the downbeat, so two lead vocals are never up at once
+        val m1 = if (drumsOnly) 0.05 else MID_IN_1; val m2 = if (drumsOnly) 0.08 else MID_IN_2; val h2 = if (drumsOnly) 0.95 else 0.9
+        val oM = if (drumsOnly) 0.9 else 0.85
         curve(I.fader, tIn, tHalf, 0.0, 1.0, "in")
         I.low.setValueAtTime(0.0, tIn)
         I.mid.setValueAtTime(m1, tIn)
@@ -658,9 +661,10 @@ class DropLineEngine(
         // bass swap on the downbeat (one kick + one bassline at a time, always)
         O.low.setValueAtTime(1.0, tSw - 0.02); O.low.linearRampToValueAtTime(0.0, tSw + 0.04)
         I.low.setValueAtTime(0.0, tSw - 0.02); I.low.linearRampToValueAtTime(1.0, tSw + 0.04)
-        curve(I.mid, tSw, tSw + beat * (if (drumsOnly) 2 else 1), m2, 1.0, "smooth", 6)
+        // mid (vocal) swap on the same downbeat
+        curve(I.mid, tSw, tSw + beat * 0.5, m2, 1.0, "smooth", 6)
         curve(I.high, tSw, tSw + beat * 2, h2, 1.0, "smooth", 4)
-        curve(O.mid, tSw, tSw + barSec, oM, 0.35, "smooth", 6)
+        curve(O.mid, tSw, tSw + beat * 0.5, oM, MID_OUT, "smooth", 6)
         expRamp(O.hpf, tSw, tEnd, 10.0, if (F <= 2) 700.0 else 380.0)
         curve(O.fader, tSw, tEnd, 1.0, 0.0, "out", 16)
         var tFree = tEnd + 0.3
@@ -787,6 +791,11 @@ class DropLineEngine(
         set(v) { synchronized(lock) { urgent = v } }
 
     companion object {
+        /** Blend mid (vocal) levels (JS): incoming during the lead-in (1st half, 2nd half), outgoing after the swap. */
+        const val MID_IN_1 = 0.1
+        const val MID_IN_2 = 0.16
+        const val MID_OUT = 0.06
+
         fun dbToLin(d: Double): Double = 10.0.pow(d / 20)
 
         /** JS curve(): setValueAtTime + n linear ramps along a shape ('lin' | 'in' | 'out' | 'smooth'). */

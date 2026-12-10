@@ -23,7 +23,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 
 | | |
 |---|---|
-| 🎚️ **Real DJ transitions** | Beatmatched blends with bass swaps on the downbeat, high-pass filter sweeps, echo outs, reverb washes and filter drops |
+| 🎚️ **Real DJ transitions** | Beatmatched blends with bass and vocal swaps on the downbeat (two singers are never on top of each other), high-pass filter sweeps, echo outs, reverb washes and filter drops |
 | 🥁 **Beat-locked sync** | Each beat of the incoming track is phase-locked to the outgoing one, with kick alignment measured at 0–9 ms. Works on tempo-drifting live recordings too |
 | 🎼 **Harmonic mixing** | Key detection in Camelot notation. Clashing keys get a drum-only blend so there are no sour chords |
 | 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it. Hook Party plays 40–50 s of each song, Full Energy plays 30–40 s of only the hottest parts |
@@ -114,9 +114,9 @@ The host streams the finished mix itself (stereo Opus at 256 kbps) over WebRTC, 
 
 - **Beatmatched three-phase EQ blend** (how club DJs mix):
   1. Both decks meet at a halfway tempo (up to 10% apart); the outgoing deck glides there over 8–16 bars.
-  2. *Hats in:* the incoming track enters with its bass killed and mids low, under a sweeping high-pass filter.
-  3. *Mids cross:* the incoming mids rise while the outgoing mids and highs ease back.
-  4. *Bass swap:* exactly on the downbeat of a phrase, then the outgoing track leaves with an equal-power fade and an echo tail.
+  2. *Hats in:* the incoming track enters with its bass killed and its mids (where the vocal sits, up to 4 kHz) held right down, under a sweeping high-pass filter.
+  3. *Make room:* the outgoing mids and highs ease back a little.
+  4. *Bass and vocal swap:* exactly on the downbeat of a phrase the basslines and the mids swap together, so the outgoing vocal is out within half a beat as the new one comes in. Then the outgoing track leaves with an equal-power fade and an echo tail.
   5. Afterwards the new song glides back to its original tempo. Gain riding keeps the loudness level through the whole blend.
 - **Drum-only blend:** used when keys clash. Only drums and hats overlap.
 - **Echo out, reverb wash or filter fade, then a drop:** used when tempos are more than 8% apart. The next song slams in on the phrase.

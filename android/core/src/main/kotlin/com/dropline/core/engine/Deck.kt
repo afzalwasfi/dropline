@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 
 /**
  * One deck (port of the JS Deck): buffer source with a piecewise-linear playbackRate timeline
- * (vinyl-style, cubic Hermite resampling) -> trim -> 3-band Linkwitz-Riley isolator (220 / 2600 Hz)
+ * (vinyl-style, cubic Hermite resampling) -> trim -> 3-band Linkwitz-Riley isolator (220 / 4000 Hz)
  * -> HPF -> LPF -> fader -> bus, plus a pre-fader echo send (delay with HP 380 / LP 6000 inside the
  * feedback loop -> echoOut -> bus) and a pre-fader reverb send.
  *
