@@ -102,26 +102,37 @@ export function mixScore(a, b, settings) {
   return { total, tempoS, keyS, energyS, tm, semis };
 }
 
+// shuffle picks at random among the songs that fit (nearly) as well as the best one
+export const SHUFFLE_MARGIN = 0.1, SHUFFLE_TOP = 5;
+
 // pick the next item. items: [{item, a, index, pinned}]
 export function chooseNext(curA, cands, settings) {
   if (!cands.length) return null;
   const pinned = cands.filter((c) => c.pinned);
   if (pinned.length) return pinned.sort((x, y) => x.index - y.index)[0];
-  if (!settings.smart || !curA) return cands.sort((x, y) => x.index - y.index)[0];
+  if (!settings.smart || !curA) {
+    if (settings.shuffle) return cands[Math.floor(Math.random() * cands.length)];
+    return cands.sort((x, y) => x.index - y.index)[0];
+  }
   // two-step look-ahead: also value how well the candidate leads on to the rest of the set,
   // so tempo/key outliers don't get stranded and force a hard cut later
   const pool = cands.length > 60 ? cands.slice().sort(() => Math.random() - 0.5).slice(0, 60) : cands;
-  let best = null, bestS = -Infinity;
+  const bias = settings.shuffle ? 0 : 0.004; // without shuffle, prefer the order the songs were added in
+  const scored = [];
   for (const c of cands) {
-    let s = mixScore(curA, c.a, settings).total - c.index * 0.004 + Math.random() * 0.03;
+    let s = mixScore(curA, c.a, settings).total - c.index * bias + Math.random() * 0.03;
     if (cands.length > 2) {
       let ahead = 0;
       for (const d of pool) if (d !== c) ahead = Math.max(ahead, mixScore(c.a, d.a, settings).total);
       s += 0.35 * ahead;
     }
-    if (s > bestS) { bestS = s; best = c; }
+    scored.push({ c, s });
   }
-  return best;
+  scored.sort((x, y) => y.s - x.s);
+  if (!settings.shuffle) return scored[0].c;
+  // shuffle: any of the few best-fitting songs, so the order changes every set but every mix still fits
+  const good = scored.filter((x) => x.s >= scored[0].s - SHUFFLE_MARGIN).slice(0, SHUFFLE_TOP);
+  return good[Math.floor(Math.random() * good.length)].c;
 }
 
 // where the incoming track should become "the" track (the swap / drop point)
