@@ -1,13 +1,15 @@
 // DropLine planner: musical maths (bars/beats), tempo & key compatibility,
 // next-track selection and exit/entry point choice. Pure functions.
 
+// playSec = target time from one swap to the next; minSec/maxSec = hard window (when the song allows it)
 export const STYLES = {
-  hooks: { label: 'Hook Party', desc: 'Drops into every hook, ~70 s per song, quick punchy mixes', playSec: 70, blend: 8, fade: 2, entry: 'hook', firstEntry: 'hook' },
-  club: { label: 'Club Mix', desc: 'Long beatmatched blends, ~2.5 min per song', playSec: 150, blend: 16, fade: 4, entry: 'entry', firstEntry: 'start' },
-  full: { label: 'Full Songs', desc: 'Plays whole songs, blends outro into intro', playSec: Infinity, blend: 16, fade: 8, entry: 'entry', firstEntry: 'start' },
+  hooks: { label: 'Hook Party', desc: 'Drops straight into every hook · 40–50 s per song · smooth 8-bar blends', playSec: 45, minSec: 40, maxSec: 50, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook' },
+  energy: { label: 'Full Energy', desc: 'Peak-time, non-stop: only the hottest parts · 30–40 s per song · high-energy tracks first', playSec: 35, minSec: 30, maxSec: 40, minLead: 4, blend: 4, fade: 2, entry: 'hook', firstEntry: 'hook', energy: true },
+  club: { label: 'Club Mix', desc: 'Long, silky 16-bar blends · ~2.5 min per song', playSec: 150, minLead: 16, blend: 16, fade: 4, entry: 'entry', firstEntry: 'start' },
+  full: { label: 'Full Songs', desc: 'Plays whole songs, blends each outro into the next intro', playSec: Infinity, minLead: 16, blend: 16, fade: 8, entry: 'entry', firstEntry: 'start' },
 };
 
-export const MAX_TEMPO_DIFF = 0.08; // +/-8 % (shared between both decks -> <=4 % each)
+export const MAX_TEMPO_DIFF = 0.10; // up to 10 % apart: both decks glide half-way (<=5 % each), slowly, like a DJ riding the pitch faders
 
 // ---------------------------------------------------------------- bars & beats
 export function barLen(a) { return 240 / a.bpm; }
@@ -86,9 +88,18 @@ export function mixScore(a, b, settings) {
   const tempoS = tm.ok ? Math.exp(-((tm.d / 0.035) ** 2)) : 0;
   const semis = tm.ok ? 12 * Math.log2(Math.exp(-tm.d)) : 0;
   const keyS = settings.harmonic ? keyScore(a.key, b.key, semis) * (tm.ok ? 1 : 0.6) : 0.6;
-  const target = Math.min(1, a.energy + 0.03);
-  const energyS = 1 - Math.min(1, Math.abs(b.energy - target) * 2.2);
-  return { total: 0.42 * tempoS + (settings.harmonic ? 0.38 : 0.1) * keyS + 0.2 * energyS, tempoS, keyS, energyS, tm, semis };
+  let energyS, total;
+  if (STYLES[settings.style] && STYLES[settings.style].energy) {
+    // peak time: keep the floor at the top - anything at least as hot as now is perfect, low-energy songs drop to the back
+    const target = Math.max(0.62, a.energy - 0.04);
+    energyS = b.energy >= target ? 1 : 1 - Math.min(1, (target - b.energy) * 3);
+    total = 0.36 * tempoS + (settings.harmonic ? 0.3 : 0.1) * keyS + 0.34 * energyS - (b.energy < 0.45 ? 0.25 : 0);
+  } else {
+    const target = Math.min(1, a.energy + 0.03); // gentle upward energy arc
+    energyS = 1 - Math.min(1, Math.abs(b.energy - target) * 2.2);
+    total = 0.42 * tempoS + (settings.harmonic ? 0.38 : 0.1) * keyS + 0.2 * energyS;
+  }
+  return { total, tempoS, keyS, energyS, tm, semis };
 }
 
 // pick the next item. items: [{item, a, index, pinned}]
@@ -97,9 +108,17 @@ export function chooseNext(curA, cands, settings) {
   const pinned = cands.filter((c) => c.pinned);
   if (pinned.length) return pinned.sort((x, y) => x.index - y.index)[0];
   if (!settings.smart || !curA) return cands.sort((x, y) => x.index - y.index)[0];
+  // two-step look-ahead: also value how well the candidate leads on to the rest of the set,
+  // so tempo/key outliers don't get stranded and force a hard cut later
+  const pool = cands.length > 60 ? cands.slice().sort(() => Math.random() - 0.5).slice(0, 60) : cands;
   let best = null, bestS = -Infinity;
   for (const c of cands) {
-    const s = mixScore(curA, c.a, settings).total - c.index * 0.004 + Math.random() * 0.04;
+    let s = mixScore(curA, c.a, settings).total - c.index * 0.004 + Math.random() * 0.03;
+    if (cands.length > 2) {
+      let ahead = 0;
+      for (const d of pool) if (d !== c) ahead = Math.max(ahead, mixScore(c.a, d.a, settings).total);
+      s += 0.35 * ahead;
+    }
     if (s > bestS) { bestS = s; best = c; }
   }
   return best;
@@ -117,10 +136,13 @@ export function entryBarFor(b, style, kind = 'blend') {
     const nxt = b.sections.map((s) => s.start).filter((s) => s >= first + 4 && s <= first + 16).sort((x, y) => x - y)[0];
     e = nxt ?? first + 8;
   }
-  return Math.max(first, Math.min(e, b.lastMusicBar - (st.entry === 'hook' ? 24 : 12)));
+  // leave enough song after the entry for a full play window (seconds, so slow songs work too)
+  const room = st.maxSec ? Math.ceil((st.maxSec + 6) / barLen(b)) : 12;
+  return Math.max(first, Math.min(e, b.lastMusicBar - room));
 }
 
 // choose the outgoing exit bar S (swap point). minBar = earliest legal bar.
+// urgent: true = "mix now" (next phrase), 'skip' = next bar, any bar
 export function chooseExitBar(a, style, startBar, minBar, needAfter, urgent = false) {
   const st = STYLES[style];
   const maxBar = Math.min(a.lastMusicBar + 1, a.nBars) - Math.max(1, Math.min(needAfter, 2));
@@ -130,23 +152,46 @@ export function chooseExitBar(a, style, startBar, minBar, needAfter, urgent = fa
   else if (st.playSec === Infinity) target = a.lastMusicBar + 1 - needAfter;
   else target = barAtPos(a, barTime(a, startBar) + st.playSec);
   target = Math.max(minBar, Math.min(maxBar, target));
-  let best = null, bestS = -Infinity;
-  for (let c = minBar; c <= maxBar; c++) {
-    const g = c - a.phraseOffset;
-    const onGrid4 = ((g % 4) + 4) % 4 === 0;
-    const sec = isSectionStart(a, c);
-    if (!onGrid4 && !sec) continue;
-    let s = -Math.abs(c - target) * (urgent ? 1.5 : st.playSec === Infinity ? 0.35 : 0.22);
-    if (sec) s += 2.5;
-    if (((g % 8) + 8) % 8 === 0) s += 1.2;
-    if (((g % 16) + 16) % 16 === 0) s += 0.6;
-    const before = sectionAt(a, c - 1), after = sectionAt(a, c);
-    if (before && after && before !== after) {
-      if (after.energy < before.energy - 1.5) s += 1.2; // natural exit: energy drops
-      if (before.label === 'hook' || before.label === 'chorus') s += 0.8; // leave right after a hook
-    }
-    if (c >= a.lastMusicBar - 1 && needAfter > 1) s -= 2;
-    if (s > bestS) { bestS = s; best = c; }
+  // hard play-time window (Hook Party 40-50 s, Full Energy 30-40 s), measured swap to swap
+  let wLo = -Infinity, wHi = Infinity;
+  if (!urgent && st.minSec) {
+    const t0 = barTime(a, startBar);
+    const tLo = t0 + st.minSec - 0.5, tHi = t0 + st.maxSec + 0.5;
+    let lo = barAtPos(a, tLo); if (barTime(a, lo) < tLo) lo++;
+    const hi = barAtPos(a, tHi);
+    if (Math.max(lo, minBar) <= Math.min(hi, maxBar)) { wLo = lo; wHi = hi; }
   }
-  return best;
+  const pick = (strictGrid) => {
+    let best = null, bestS = -Infinity;
+    for (let c = Math.max(minBar, wLo); c <= Math.min(maxBar, wHi); c++) {
+      const g = c - a.phraseOffset;
+      const onGrid4 = ((g % 4) + 4) % 4 === 0;
+      const sec = isSectionStart(a, c);
+      if (strictGrid && urgent !== 'skip' && !onGrid4 && !sec) continue;
+      let s = scoreExit(a, st, c, g, sec, target, urgent, needAfter);
+      if (!onGrid4 && !sec) s -= 3;
+      if (s > bestS) { bestS = s; best = c; }
+    }
+    return best;
+  };
+  return pick(true) ?? (wLo > -Infinity ? pick(false) : null);
+}
+function scoreExit(a, st, c, g, sec, target, urgent, needAfter) {
+  let s = -Math.abs(c - target) * (urgent ? 1.5 : st.playSec === Infinity ? 0.35 : 0.22);
+  if (sec) s += 2.5;
+  if (((g % 8) + 8) % 8 === 0) s += 1.2;
+  if (((g % 16) + 16) % 16 === 0) s += 0.6;
+  const before = sectionAt(a, c - 1), after = sectionAt(a, c);
+  if (before && after && before !== after) {
+    if (after.energy < before.energy - 1.5) s += 1.2; // natural exit: energy drops
+    if (before.label === 'hook' || before.label === 'chorus') s += 0.8; // leave right after a hook
+  }
+  if (c >= a.lastMusicBar - 1 && needAfter > 1) s -= 2;
+  if (st.energy && a.intense) {
+    // peak time: get out while it's still hot - before a breakdown, never in the middle of one
+    const hotBefore = a.intense[c - 1] && a.intense[c - 2];
+    if (hotBefore && !a.intense[c]) s += 2.2;
+    if (!a.intense[c - 1] && !a.intense[c - 2]) s -= 1.5;
+  }
+  return s;
 }

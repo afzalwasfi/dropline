@@ -1,6 +1,9 @@
-// Top-level build file. AGP 8.5.2 works with Gradle 8.9 / JDK 17 / compileSdk 34.
-// Chaquopy 16.1.0 supports AGP 7.0 - 8.13 and Python 3.8 - 3.13.
+// Top-level build file. AGP 8.5.2 / Gradle 8.9 / JDK 17 / compileSdk 34. Kotlin 1.9.24 (Compose compiler 1.5.14).
+// Chaquopy 16.1.0 embeds Python 3.12 + yt-dlp (YouTube resolve/download only - all audio is native Kotlin).
 plugins {
     id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+    id("org.jetbrains.kotlin.jvm") version "1.9.24" apply false
+    id("org.jetbrains.kotlin.plugin.serialization") version "1.9.24" apply false
     id("com.chaquo.python") version "16.1.0" apply false
 }

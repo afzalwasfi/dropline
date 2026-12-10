@@ -208,6 +208,21 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(ROOT, "testlog.json"), "wb") as f:
                 f.write(data)
             return self._json({"ok": True})
+        if u.path == "/api/fixture" and os.environ.get("DROPLINE_DEV"):
+            # dev only: reference fixtures for the native (Kotlin) port's unit tests
+            name = re.sub(r"[^A-Za-z0-9_.-]", "_", (parse_qs(u.query).get("name") or ["x"])[0])
+            d = os.path.join(ROOT, "android", "core", "fixtures")
+            os.makedirs(d, exist_ok=True)
+            n = int(self.headers.get("Content-Length") or 0)
+            with open(os.path.join(d, name), "wb") as f:
+                remaining = n
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 1 << 20))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    remaining -= len(chunk)
+            return self._json({"ok": True})
         self._json({"error": "not found"}, 404)
 
     def do_GET(self):

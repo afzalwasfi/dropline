@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine fixture export</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+// Dev tool: exports reference data from the JS implementation for the Kotlin port's unit tests.
+// Needs the server started with DROPLINE_DEV=1. Writes to android/core/fixtures/:
+//   <name>.mono22k.f32 / <name>.kw22k.f32  analyser input (exactly what analysis.js feeds the worker)
+//   <name>.analysis.json                    JS analyser output
+//   <name>.stereo44k.f32                    decoded audio, interleaved L/R at 44.1 kHz (engine tests)
+//   <name>.src                               original file bytes
+import { analyzeBytes } from './analysis.js';
+const out = document.getElementById('out');
+const log = (s) => { out.textContent += '\n' + s; };
+const SR = 22050;
+const put = (name, body) => fetch('/api/fixture?name=' + encodeURIComponent(name), { method: 'POST', body }).then((r) => { if (!r.ok) throw new Error('upload ' + name + ' ' + r.status); });
+async function prep(bytes) {
+  const dec = new OfflineAudioContext(2, SR, SR);
+  const buf = await dec.decodeAudioData(bytes);
+  const off = new OfflineAudioContext(2, Math.max(SR, buf.length), SR);
+  const src = off.createBufferSource(); src.buffer = buf;
+  const down = off.createGain(); down.channelCount = 1; down.channelCountMode = 'explicit'; down.channelInterpretation = 'speakers';
+  const merger = off.createChannelMerger(2);
+  src.connect(down); down.connect(merger, 0, 0);
+  const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = 0.5;
+  const shelf = off.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 1500; shelf.gain.value = 4;
+  down.connect(hp); hp.connect(shelf); shelf.connect(merger, 0, 1);
+  merger.connect(off.destination); src.start(0);
+  const r = await off.startRendering();
+  return { mono: r.getChannelData(0).slice(), kw: r.getChannelData(1).slice() };
+}
+const list = (new URLSearchParams(location.search).get('q') || '').split(';').filter(Boolean).map((x) => x.split('|'));
+for (const [name, query, stereo] of list) {
+  try {
+    const r = await (await fetch('/api/resolve?q=' + encodeURIComponent(query))).json();
+    const it = r.items[0];
+    const bytes = await (await fetch('/api/audio?id=' + it.id)).arrayBuffer();
+    await put(name + '.src', bytes.slice(0));
+    const { mono, kw } = await prep(bytes.slice(0));
+    await put(name + '.mono22k.f32', mono.buffer); await put(name + '.kw22k.f32', kw.buffer);
+    const a = await analyzeBytes(bytes.slice(0));
+    const json = JSON.stringify({ ...a, wave: Array.from(a.wave), kickDbg: undefined, title: it.title, ytId: it.id });
+    await put(name + '.analysis.json', json);
+    if (stereo) {
+      const b = await new OfflineAudioContext(2, 44100, 44100).decodeAudioData(bytes.slice(0));
+      const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L;
+      const il = new Float32Array(L.length * 2); for (let i = 0; i < L.length; i++) { il[2 * i] = L[i]; il[2 * i + 1] = R[i]; }
+      await put(name + '.stereo44k.f32', il.buffer);
+    }
+    log(`${name}: ${it.title} bpm=${a.bpm} key=${a.key.camelot} ok`);
+  } catch (e) { log(`${name}: ERROR ${e.stack || e}`); }
+}
+log('DONE');
+</script></body></html>

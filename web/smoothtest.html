@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine smoothness test</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+// Renders real transitions offline and measures how smooth they are:
+//  bump/dip   : short-term loudness (400 ms) during the transition vs. the tracks alone (dB)
+//  gr         : limiter gain reduction during the transition (dB, mean / max) -> pumping
+//  jump       : largest 100 ms loudness step inside the transition vs. the 95th pct outside (dB)
+//  bassBump/Dip: same as bump/dip on the <120 Hz band (doubled or missing bass)
+//  vocalClash : seconds where both decks' 300 Hz-3 kHz bands are loud at the same time
+import { analyzeBytes } from './analysis.js';
+import { Engine } from './engine.js';
+import { barTime } from './planner.js';
+const out = document.getElementById('out');
+const results = [];
+const SR = 44100;
+const say = (o) => { results.push(o); out.textContent = JSON.stringify(results, null, 1); };
+const cache = new Map();
+async function getTrack(q) {
+  if (cache.has(q)) return cache.get(q);
+  const r = await (await fetch('/api/resolve?q=' + encodeURIComponent(q))).json();
+  const it = r.items[0];
+  const bytes = await (await fetch('/api/audio?id=' + it.id)).arrayBuffer();
+  const a = await analyzeBytes(bytes.slice(0));
+  const buf = await new OfflineAudioContext(2, SR, SR).decodeAudioData(bytes);
+  const t = { item: { title: it.title, id: it.id }, a, buf };
+  cache.set(q, t); return t;
+}
+const db = (p) => 10 * Math.log10(p + 1e-12);
+function winPow(x, win) { const n = Math.floor(x.length / win), o = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < win; j++) { const v = x[i * win + j]; s += v * v; } o[i] = s / win; } return o; }
+function lowpass(x, fc) { const a = Math.exp(-2 * Math.PI * fc / SR); const y = new Float32Array(x.length); let l1 = 0, l2 = 0; for (let i = 0; i < x.length; i++) { l1 = a * l1 + (1 - a) * x[i]; l2 = a * l2 + (1 - a) * l1; y[i] = l2; } return y; }
+function smooth(p, k) { const o = new Float64Array(p.length); for (let i = 0; i < p.length; i++) { let s = 0, c = 0; for (let j = Math.max(0, i - k + 1); j <= i; j++) { s += p[j]; c++; } o[i] = s / c; } return o; }
+const median = (arr) => { const s = [...arr].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] ?? NaN; };
+const pct = (arr, q) => { const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * q))] ?? NaN; };
+const r1 = (v) => Math.round(v * 10) / 10;
+
+async function testPair(qa, qb, style, variant) {
+  const A = await getTrack(qa), B = await getTrack(qb);
+  const total = 140;
+  const ctx = new OfflineAudioContext(6, SR * total, SR);
+  const eng = new Engine({ pickNext: () => null, loadBuffer: async () => null, onEvent: () => {} }, ctx);
+  eng.settings = { style, harmonic: true, smart: true, fx: true };
+  if (variant) eng.debugVariant = variant;
+  const dA = eng.decks[0], dB = eng.decks[1];
+  dA.load(A.item, A.a, A.buf);
+  const startBar = Math.max(0, A.a.hookBar);
+  dA.trim.gain.value = Math.pow(10, A.a.gainDb / 20);
+  dA.play(0.05, barTime(A.a, startBar), 1);
+  dA.fader.gain.value = 1;
+  eng.cur = { deck: dA, item: A.item, a: A.a, startBar };
+  dB.load(B.item, B.a, B.buf);
+  const plan = eng.buildPlan(eng.cur, dB, { item: B.item, a: B.a });
+  if (!plan) { say({ pair: [qa, qb], error: 'no plan', why: eng.why }); return; }
+  const info = { pair: `${A.item.title.slice(0, 28)} → ${B.item.title.slice(0, 28)}`, style, kind: plan.kind + '/' + plan.variant, label: plan.label, bpm: `${A.a.bpm.toFixed(1)}→${B.a.bpm.toFixed(1)}`, keys: `${A.a.key.camelot}→${B.a.key.camelot}`, playSec: r1(plan.tSw - 0.05), mixSec: r1(plan.tEnd - plan.tS0) };
+  if (plan.tEnd > total - 12) { info.note = 'plan beyond render window'; say(info); return; }
+  // taps: 0 = bus (pre-limiter), 1 = limiter out, 2/3 = deck A/B mids post-fader
+  const merger = ctx.createChannelMerger(6);
+  const mono = (node, ch, band) => {
+    const g = ctx.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit';
+    let src = node;
+    if (band) { const h = ctx.createBiquadFilter(); h.type = 'highpass'; h.frequency.value = 300; const l = ctx.createBiquadFilter(); l.type = 'lowpass'; l.frequency.value = 3000; node.connect(h); h.connect(l); src = l; }
+    src.connect(g); g.connect(merger, 0, ch);
+  };
+  mono(eng.bus, 0); mono(eng.limiter, 1); mono(dA.fader, 2, true); mono(dB.fader, 3, true); mono(dA.fader, 4); mono(dB.fader, 5);
+  eng.analyser.disconnect(); merger.connect(ctx.destination);
+  const r = await ctx.startRendering();
+  const W = Math.round(SR * 0.1); // 100 ms
+  const bus = winPow(r.getChannelData(0), W), lim = winPow(r.getChannelData(1), W);
+  const bass = winPow(lowpass(r.getChannelData(0), 120), W);
+  const mA = winPow(r.getChannelData(2), W), mB = winPow(r.getChannelData(3), W);
+  const L = smooth(bus, 4), LB = smooth(bass, 4); // 400 ms
+  const idx = (t) => Math.max(0, Math.min(L.length - 1, Math.round(t * 10)));
+  const tA = plan.tS0, tZ = plan.kind === 'blend' ? plan.tEnd + 0.5 : plan.tSw + 1.5;
+  const range = (arr, t0, t1, f = (v) => v) => { const o = []; for (let i = idx(t0); i <= idx(t1); i++) o.push(f(arr[i], i)); return o; };
+  const before = range(L, tA - 10, tA - 0.5, db), after = range(L, tZ + 1, tZ + 10, db), during = range(L, tA, tZ, db);
+  const base = Math.max(median(before), median(after)), baseLo = Math.min(median(before), median(after));
+  info.level = { before: r1(median(before)), after: r1(median(after)) };
+  info.bump = r1(Math.max(...during) - base);
+  info.dip = r1(baseLo - Math.min(...during));
+  const bB = range(LB, tA - 10, tA - 0.5, db), bA = range(LB, tZ + 1, tZ + 10, db), bD = range(LB, tA, tZ, db);
+  info.bassBump = r1(Math.max(...bD) - Math.max(median(bB), median(bA)));
+  info.bassDip = r1(Math.min(median(bB), median(bA)) - Math.min(...bD));
+  const gr = (i) => db(bus[i]) - db(lim[i]);
+  const grD = range(bus, tA, tZ, (_, i) => gr(i)), grB = range(bus, tA - 10, tA - 0.5, (_, i) => gr(i));
+  info.gr = { before: r1(median(grB)), during: r1(median(grD)), max: r1(Math.max(...grD)) };
+  const step = (i) => Math.abs(db(bus[i]) - db(bus[i - 1]));
+  const stepsOut = [...range(bus, tA - 10, tA - 0.5, (_, i) => step(i)), ...range(bus, tZ + 1, tZ + 10, (_, i) => step(i))];
+  info.jump = r1(Math.max(...range(bus, tA, tZ, (_, i) => step(i))) - pct(stepsOut, 0.95));
+  // vocal/melody clash: both mids within 8 dB of each other and both within 10 dB of the louder deck's solo level
+  const soloA = median(range(mA, tA - 10, tA - 0.5, db)), soloB = median(range(mB, tZ + 1, tZ + 10, db));
+  let clash = 0; for (let i = idx(tA); i <= idx(tZ); i++) { const a = db(mA[i]), b = db(mB[i]); if (a > soloA - 10 && b > soloB - 10 && Math.abs(a - b) < 8) clash += 0.1; }
+  info.vocalClash = r1(clash);
+  if (new URLSearchParams(location.search).get('tl')) {
+    const fA = smooth(winPow(r.getChannelData(4), W), 4), fB = smooth(winPow(r.getChannelData(5), W), 4);
+    const row = (arr) => { const o = []; for (let t = tA - 4; t <= tZ + 6; t += 1) o.push(Math.round(db(arr[idx(t)]))); return o.join(' '); };
+    info.tl = { t0: r1(tA - 4 - plan.tSw), bus: row(L), bass: row(LB), A: row(fA), B: row(fB) };
+  }
+  say(info);
+}
+
+const pairs = (new URLSearchParams(location.search).get('q') || '').split(';').filter(Boolean).map((p) => p.split('|'));
+for (const [a, b, style, variant] of pairs) {
+  try { await testPair(a, b, style || 'hooks', variant); } catch (e) { say({ pair: [a, b], error: String(e.stack || e) }); }
+}
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(results, null, 1) });
+out.textContent += '\nDONE';
+</script></body></html>

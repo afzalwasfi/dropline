@@ -14,4 +14,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "DropLine"
-include(":app")
+include(":core")   // pure Kotlin/JVM: analyser + mix engine (unit-tested on the PC)
+include(":app")    // Android app: Compose UI, Media3 service, decoding, yt-dlp
