@@ -19,3 +19,6 @@ android/.idea/
 # local test output
 android/app/src/main/python/web/
 *.log
+
+# native port test fixtures (exported from the JS reference, large)
+android/core/fixtures/

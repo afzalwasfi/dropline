@@ -1,5 +1,5 @@
 // Main-thread side of analysis: decode -> 22.05 kHz mono (+ K-weighted copy) -> worker.
-export const ANALYSIS_VERSION = 7;
+export const ANALYSIS_VERSION = 8;
 const SR = 22050;
 
 let worker = null;

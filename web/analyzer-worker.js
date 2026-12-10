@@ -2,7 +2,7 @@
 // sections, hook (chorus) detection, key (Camelot), loudness (LUFS), waveform.
 'use strict';
 
-const ANALYSIS_VERSION = 7;
+const ANALYSIS_VERSION = 8;
 
 self.onmessage = (e) => {
   const { id, mono, kw, sr } = e.data;
@@ -504,6 +504,18 @@ function analyze(x, kw, sr) {
   const rel = lufsOf(gated) - 10;
   gated = gated.filter((ms) => -0.691 + 10 * Math.log10(ms + 1e-12) + 3.01 > rel);
   const lufs = gated.length ? lufsOf(gated) : -30;
+  // loudness of the parts a DJ actually plays (choruses / drops): DJs gain-match on the main sections,
+  // not on whole-track averages (quiet intros/outros make hooks come out several dB too hot)
+  const barMs = new Float64Array(nBars);
+  for (let b = 0; b < nBars; b++) {
+    const s0 = Math.max(0, Math.floor(barTimes[b] * sr)), s1 = Math.min(kw.length, Math.floor(barTimes[b + 1] * sr));
+    let m = 0; for (let i = s0; i < s1; i += 2) m += kw[i] * kw[i];
+    barMs[b] = s1 > s0 ? m / ((s1 - s0) / 2) : 0;
+  }
+  let mainBars = []; for (let b = 0; b < nBars; b++) if (intense[b]) mainBars.push(barMs[b]);
+  if (mainBars.length < 8) mainBars = Array.from(barMs).sort((a, b) => b - a).slice(0, Math.max(1, Math.round(nBars * 0.4)));
+  const lufsMain = mainBars.length ? lufsOf(mainBars) : lufs;
+  const barLufs = Array.from(barMs, (m) => Math.round(Math.max(-60, lufsOf([m])) * 10) / 10);
   let peak = 0; for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
 
   // ---- waveform (3-band, per analysis frame)
@@ -539,8 +551,8 @@ function analyze(x, kw, sr) {
     sections: sections.map((s) => ({ start: s.start, end: s.end, label: s.label, energy: +s.energy.toFixed(1), intense: +s.intense.toFixed(2), rep: +s.rep.toFixed(2), hook: +s.hook.toFixed(2) })),
     hookBar, entryBar, outroBar, firstMusicBar, lastMusicBar,
     key,
-    lufs, peak,
-    gainDb: clamp(-14 - lufs, -12, 9),
+    lufs, lufsMain, peak, barLufs,
+    gainDb: clamp(-13 - lufsMain, -12, 9),
     energy,
     conf: { beat: +beatConf.toFixed(3), clarity: +clarity.toFixed(4), downbeat: +downbeatConf.toFixed(2), validFrac: +validFrac.toFixed(2), quantized, spreadMs: Math.round(spread / fps * 1000) },
     wave, waveFps: fps,
