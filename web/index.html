@@ -2,38 +2,66 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07070c">
 <title>DropLine · Auto DJ</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%23ff2d95'/><circle cx='32' cy='32' r='10' fill='%2307070c'/></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4.2" height="16" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.8" y="4" width="4.2" height="16" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5v14l10-7z" fill="currentColor" stroke="none"/><rect x="16.5" y="5" width="2.8" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-mix" viewBox="0 0 24 24"><path d="M3 12c3-6 6-6 9 0s6 6 9 0"/><path d="M3 12c3 6 6 6 9 0s6-6 9 0" opacity=".55"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3c2.2.6 3.5 2.6 3.5 5.7"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2.5c1 3.2 5.5 5.6 5.5 10.6A5.5 5.5 0 0 1 12 21a5.5 5.5 0 0 1-5.5-5.6c0-2.4 1.2-3.9 2.4-5 .2 1.6.9 2.8 2 3.4-.4-3.7.2-7 1.1-11.3z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></symbol>
+    <symbol id="i-club" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" opacity=".6"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M5 4h14M12 20V9M7.5 13.5 12 9l4.5 4.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.8 0 3-1.6 4.2-3.6M13.3 9.6C14.5 8 15.7 7 17.5 7H21"/><path d="m18.5 4.5 2.5 2.5-2.5 2.5M18.5 14.5l2.5 2.5-2.5 2.5"/></symbol>
+  </defs>
+</svg>
+<div class="ambient" id="ambient" aria-hidden="true"></div>
 <header class="top">
   <div class="brand"><span class="logo-dot"></span><span class="brand-name">DROP<b>LINE</b></span><span class="brand-sub">auto DJ</span></div>
-  <div class="status" id="status"><span class="pulse"></span><span id="statusText">Add music, then press Start</span></div>
-  <div class="transport">
-    <div class="master-bpm"><span id="masterBpm">--</span><small>BPM</small></div>
-    <button class="btn primary" id="btnPlay" title="Space">▶ Start</button>
-    <button class="btn" id="btnMix" title="N – mix into the next track at the next phrase">⏭ Mix now</button>
-    <button class="btn party-btn" id="btnParty" title="Stream this mix live to friends with a code">👥 Listen Together</button>
-    <label class="vol" title="Master volume">🔊<input type="range" id="vol" min="0" max="1" step="0.01" value="0.9"></label>
-  </div>
+  <div class="status" id="status" role="status" aria-live="polite"><span class="pulse"></span><span id="statusText">Add music, then press Start</span></div>
+  <div class="master-bpm" title="Master tempo"><span id="masterBpm">--</span><small>BPM</small></div>
+  <nav class="transport" aria-label="Playback">
+    <button class="tbtn play" id="btnPlay" title="Start / pause (Space)"><svg class="ic"><use href="#i-play"/></svg><span>Start</span></button>
+    <button class="tbtn" id="btnSkip" title="Skip this song (S)"><svg class="ic"><use href="#i-skip"/></svg><span>Skip</span></button>
+    <button class="tbtn" id="btnMix" title="Mix into the next song at the next phrase (N)"><svg class="ic"><use href="#i-mix"/></svg><span>Mix now</span></button>
+    <button class="tbtn party-btn" id="btnParty" title="Stream this mix live to friends with a code"><svg class="ic"><use href="#i-users"/></svg><span>Listen Together</span></button>
+    <label class="vol" title="Master volume"><svg class="ic"><use href="#i-vol"/></svg><input type="range" id="vol" min="0" max="1" step="0.01" value="0.9" aria-label="Master volume"></label>
+  </nav>
 </header>
 
 <main>
   <section class="stage">
     <div class="deck" id="deckA" data-deck="0">
-      <div class="deck-head"><span class="deck-name">DECK A</span><span class="role" data-role>IDLE</span></div>
-      <div class="deck-title" data-title>—</div>
-      <div class="deck-sub" data-sub>&nbsp;</div>
+      <div class="deck-head">
+        <div class="deck-art" data-art aria-hidden="true"><svg class="ic"><use href="#i-disc"/></svg></div>
+        <div class="deck-id">
+          <div class="deck-top"><span class="deck-name">DECK A</span><span class="role" data-role>IDLE</span></div>
+          <div class="deck-title" data-title>—</div>
+          <div class="deck-sub" data-sub>&nbsp;</div>
+        </div>
+      </div>
       <div class="deck-stats">
         <div><small>BPM</small><b data-bpm>--</b><i data-pitch></i></div>
         <div><small>KEY</small><b class="keychip" data-key>--</b></div>
         <div><small>TIME</small><b data-time>0:00</b><i data-remain></i></div>
       </div>
-      <canvas class="wave" data-wave></canvas>
-      <canvas class="overview" data-overview></canvas>
-      <div class="knobs">
+      <canvas class="wave" data-wave aria-label="Deck A waveform"></canvas>
+      <canvas class="overview" data-overview aria-hidden="true"></canvas>
+      <div class="knobs" aria-hidden="true">
         <div class="knob" data-k="low"><div class="bar"><span></span></div><small>LOW</small></div>
         <div class="knob" data-k="mid"><div class="bar"><span></span></div><small>MID</small></div>
         <div class="knob" data-k="high"><div class="bar"><span></span></div><small>HIGH</small></div>
@@ -44,27 +72,34 @@
     </div>
 
     <div class="center">
-      <canvas id="viz"></canvas>
-      <div class="xfader"><span>A</span><div class="xf-track"><div class="xf-thumb" id="xfThumb"></div></div><span>B</span></div>
+      <canvas id="viz" aria-hidden="true"></canvas>
+      <div class="xfader" aria-hidden="true"><span>A</span><div class="xf-track"><div class="xf-thumb" id="xfThumb"></div></div><span>B</span></div>
       <div class="mixcard" id="mixcard">
-        <div class="mix-label" id="mixLabel">Waiting for music</div>
+        <div class="mix-top"><div class="mix-label" id="mixLabel">Waiting for music</div>
+          <button class="icon-btn" id="btnReroll" title="Pick a different next song" aria-label="Pick a different next song" hidden><svg class="ic"><use href="#i-shuffle"/></svg></button></div>
         <div class="mix-detail" id="mixDetail">Drop files or paste YouTube links below</div>
+        <ol class="phases" id="mixPhases" aria-label="Transition progress"><li data-ph="0">Cued</li><li data-ph="1">Blending</li><li data-ph="2">Swap</li><li data-ph="3">Done</li></ol>
         <div class="mix-progress"><span id="mixProg"></span></div>
       </div>
     </div>
 
     <div class="deck" id="deckB" data-deck="1">
-      <div class="deck-head"><span class="deck-name">DECK B</span><span class="role" data-role>IDLE</span></div>
-      <div class="deck-title" data-title>—</div>
-      <div class="deck-sub" data-sub>&nbsp;</div>
+      <div class="deck-head">
+        <div class="deck-art" data-art aria-hidden="true"><svg class="ic"><use href="#i-disc"/></svg></div>
+        <div class="deck-id">
+          <div class="deck-top"><span class="deck-name">DECK B</span><span class="role" data-role>IDLE</span></div>
+          <div class="deck-title" data-title>—</div>
+          <div class="deck-sub" data-sub>&nbsp;</div>
+        </div>
+      </div>
       <div class="deck-stats">
         <div><small>BPM</small><b data-bpm>--</b><i data-pitch></i></div>
         <div><small>KEY</small><b class="keychip" data-key>--</b></div>
         <div><small>TIME</small><b data-time>0:00</b><i data-remain></i></div>
       </div>
-      <canvas class="wave" data-wave></canvas>
-      <canvas class="overview" data-overview></canvas>
-      <div class="knobs">
+      <canvas class="wave" data-wave aria-label="Deck B waveform"></canvas>
+      <canvas class="overview" data-overview aria-hidden="true"></canvas>
+      <div class="knobs" aria-hidden="true">
         <div class="knob" data-k="low"><div class="bar"><span></span></div><small>LOW</small></div>
         <div class="knob" data-k="mid"><div class="bar"><span></span></div><small>MID</small></div>
         <div class="knob" data-k="high"><div class="bar"><span></span></div><small>HIGH</small></div>
@@ -78,25 +113,27 @@
   <section class="lower">
     <div class="panel add">
       <h2>Add music</h2>
-      <div class="drop" id="drop">
-        <div class="drop-icon">♫</div>
-        <div><b>Drop MP3s, audio files or whole folders here</b><br><span>or <label class="link">browse<input type="file" id="fileIn" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac,.opus,.webm" multiple hidden></label></span></div>
-      </div>
-      <textarea id="links" rows="3" placeholder="Paste YouTube links or playlist links — or just type song names, one per line"></textarea>
-      <div class="add-row"><button class="btn primary" id="btnAdd">Add to set</button><span class="hint" id="addHint"></span></div>
+      <label class="drop" id="drop">
+        <div class="drop-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+        <div><b>Drop MP3s, audio files or whole folders</b><br><span>or <span class="link">browse your computer</span></span></div>
+        <input type="file" id="fileIn" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac,.opus,.webm" multiple hidden>
+      </label>
+      <textarea id="links" rows="3" placeholder="Paste YouTube links or playlists — or type song names, one per line" aria-label="YouTube links, playlists or song names"></textarea>
+      <div class="add-row"><button class="btn primary" id="btnAdd"><svg class="ic"><use href="#i-plus"/></svg>Add to set</button><span class="hint" id="addHint"></span></div>
 
-      <h2 class="mt">Set style</h2>
-      <div class="seg" id="styleSeg">
-        <button data-style="hooks">Hook Party</button>
-        <button data-style="club">Club Mix</button>
-        <button data-style="full">Full Songs</button>
+      <h2 class="mt">Vibe</h2>
+      <div class="styles" id="styleSeg" role="radiogroup" aria-label="Set style">
+        <button data-style="hooks" role="radio"><svg class="ic"><use href="#i-flame"/></svg><b>Hook Party</b><small>Hooks · 40–50 s</small></button>
+        <button data-style="energy" role="radio"><svg class="ic"><use href="#i-bolt"/></svg><b>Full Energy</b><small>Peak · 30–40 s</small></button>
+        <button data-style="club" role="radio"><svg class="ic"><use href="#i-club"/></svg><b>Club Mix</b><small>16-bar blends</small></button>
+        <button data-style="full" role="radio"><svg class="ic"><use href="#i-note"/></svg><b>Full Songs</b><small>Start to end</small></button>
       </div>
       <p class="style-desc" id="styleDesc"></p>
       <div class="toggles">
-        <label><input type="checkbox" id="optSmart"><span>Smart order</span><small>picks the next song by tempo, key &amp; energy</small></label>
-        <label><input type="checkbox" id="optHarmonic"><span>Harmonic mixing</span><small>Camelot-aware, avoids key clashes</small></label>
-        <label><input type="checkbox" id="optFx"><span>FX transitions</span><small>echo outs, reverb washes</small></label>
-        <label><input type="checkbox" id="optReplay"><span>Never stop</span><small>re-plays the set when the queue runs out</small></label>
+        <label class="sw"><input type="checkbox" id="optSmart"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Smart order<small>picks the next song by tempo, key &amp; energy</small></span></label>
+        <label class="sw"><input type="checkbox" id="optHarmonic"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Harmonic mixing<small>Camelot-aware, avoids key clashes</small></span></label>
+        <label class="sw"><input type="checkbox" id="optFx"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">FX transitions<small>echo outs, reverb washes, filter drops</small></span></label>
+        <label class="sw"><input type="checkbox" id="optReplay"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Never stop<small>re-plays the set when the queue runs out</small></span></label>
       </div>
     </div>
 
@@ -107,14 +144,14 @@
 
     <div class="panel log">
       <h2>Mix log</h2>
-      <div class="loglist" id="loglist"></div>
+      <div class="loglist" id="loglist" aria-live="polite"></div>
     </div>
   </section>
 </main>
 <div class="modal" id="partyModal" hidden>
   <div class="modal-card">
     <button class="modal-x" id="partyClose" title="Close">✕</button>
-    <h3>👥 Listen Together</h3>
+    <h3><svg class="ic"><use href="#i-users"/></svg> Listen Together</h3>
     <div class="ptabs"><button data-t="host" class="on">Host this mix</button><button data-t="join">Join a party</button></div>
     <div class="ppane" data-p="host">
       <div id="partyIdle">

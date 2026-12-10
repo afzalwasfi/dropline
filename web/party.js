@@ -51,7 +51,7 @@ function openPeer(id) {
 export class PartyHost {
   constructor(stream, onChange) {
     this.stream = stream; this.onChange = onChange || (() => {});
-    this.nodes = new Map(); // id -> {id, conn, parent: 'host'|id, children, depth, ok, call}
+    this.nodes = new Map(); // id -> {id, conn, parent: 'host'|id, children, depth, ok, call, canRelay}
     this.meta = {}; this.code = null; this.peer = null;
   }
   async start() {
@@ -79,7 +79,7 @@ export class PartyHost {
   onMsg(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
     const id = conn.peer;
-    if (msg.type === 'hello') this.assign(id, conn);
+    if (msg.type === 'hello') this.assign(id, conn, null, msg.canRelay !== false); // native app listeners say canRelay:false
     else if (msg.type === 'playing') { const n = this.nodes.get(id); if (n) n.ok = true; }
     else if (msg.type === 'feedfail') { const n = this.nodes.get(msg.child); if (n) this.assign(msg.child, n.conn, id); }
     else if (msg.type === 'children') { const n = this.nodes.get(id); if (n) n.reported = msg.n; }
@@ -95,15 +95,16 @@ export class PartyHost {
     if (n.call) { try { n.call.close(); } catch { /* */ } n.call = null; }
     n.parent = null; n.ok = false;
   }
-  assign(id, conn, avoid = null) {
+  assign(id, conn, avoid = null, canRelay) {
     let n = this.nodes.get(id);
-    if (!n) { n = { id, conn, parent: null, children: 0, depth: 0, ok: false, call: null }; this.nodes.set(id, n); }
+    if (!n) { n = { id, conn, parent: null, children: 0, depth: 0, ok: false, call: null, canRelay: true }; this.nodes.set(id, n); }
     n.conn = conn;
+    if (canRelay !== undefined) n.canRelay = canRelay;
     this.detach(n);
     const direct = [...this.nodes.values()].filter((x) => x.parent === 'host').length;
     let parent = 'host';
     if (direct >= MAX_DIRECT) {
-      const relays = [...this.nodes.values()].filter((x) => x.id !== id && x.id !== avoid && x.ok && x.children < MAX_RELAY && x.parent && !this.isDescendant(x.id, id))
+      const relays = [...this.nodes.values()].filter((x) => x.id !== id && x.id !== avoid && x.ok && x.canRelay !== false && x.children < MAX_RELAY && x.parent && !this.isDescendant(x.id, id))
         .sort((a, b) => a.depth - b.depth || a.children - b.children);
       if (relays.length) parent = relays[0].id;
     }

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine skip test</title></head>
+<body style="margin:0"><iframe id="f" src="index.html" style="width:1500px;height:1100px;border:0"></iframe><pre id="out"></pre>
+<script>
+// Measures how long Skip takes to land in each engine state.
+const res = { errors: [], runs: [] };
+const out = document.getElementById('out');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const f = document.getElementById('f');
+f.addEventListener('load', async () => {
+  const w = f.contentWindow, d = w.document;
+  w.addEventListener('error', (e) => res.errors.push(e.message));
+  try {
+    while (!w.__dropline) await sleep(200);
+    w.localStorage.clear();
+    const dl = w.__dropline;
+    d.getElementById('links').value = new URLSearchParams(location.search).get('q').split('|').join('\n');
+    d.getElementById('btnAdd').click();
+    for (let i = 0; i < 180; i++) { await sleep(1000); if (dl.items.filter((x) => x.status === 'ready').length >= 4) break; }
+    d.getElementById('btnPlay').click();
+    while (!dl.engine || !dl.engine.cur) await sleep(200);
+    const e = dl.engine;
+    const evlog = [];
+    const orig = e.hooks.onEvent; e.hooks.onEvent = (t, x) => { evlog.push([+e.ctx.currentTime.toFixed(2), t]); return orig(t, x); };
+    const one = async (name, ready) => {
+      for (let i = 0; i < 400 && !ready(); i++) await sleep(100);
+      const t0 = e.ctx.currentTime, before = e.cur.item; evlog.length = 0;
+      const r = e.skip();
+      let tPlan = null;
+      for (let i = 0; i < 300; i++) { await sleep(100); if (!tPlan && e.plan && !e.plan.swapped) tPlan = e.ctx.currentTime; if (e.cur && e.cur.item !== before) break; }
+      res.runs.push({ name, result: r, swapAfter: +(e.ctx.currentTime - t0).toFixed(2), planBuiltAfter: tPlan && +(tPlan - t0).toFixed(2), label: e.lastLabel || (e.plan && e.plan.label), events: evlog.map(([t, x]) => `${(t - t0).toFixed(2)} ${x}`).join(', ') });
+      out.textContent = JSON.stringify(res, null, 1);
+    };
+    await one('plan cued (not started)', () => e.plan && !e.plan.swapped && e.ctx.currentTime < e.plan.firstEventTime - 3);
+    await sleep(15000);
+    await one('blend underway', () => e.plan && !e.plan.swapped && e.ctx.currentTime > e.plan.tS0 + 1 && e.ctx.currentTime < e.plan.tSw - 3);
+    await one('just swapped (tail)', () => e.plan && e.plan.swapped && e.ctx.currentTime < e.plan.tFree - 1);
+    await one('no plan', () => !e.plan && !e.busy);
+  } catch (err) { res.errors.push(String(err.stack || err)); }
+  await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+  out.textContent = 'DONE';
+});
+</script></body></html>

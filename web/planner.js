@@ -177,7 +177,7 @@ export function chooseExitBar(a, style, startBar, minBar, needAfter, urgent = fa
   return pick(true) ?? (wLo > -Infinity ? pick(false) : null);
 }
 function scoreExit(a, st, c, g, sec, target, urgent, needAfter) {
-  let s = -Math.abs(c - target) * (urgent ? 1.5 : st.playSec === Infinity ? 0.35 : 0.22);
+  let s = -Math.abs(c - target) * (urgent === 'skip' ? 12 : urgent ? 1.5 : st.playSec === Infinity ? 0.35 : 0.22); // skip: the very next bar
   if (sec) s += 2.5;
   if (((g % 8) + 8) % 8 === 0) s += 1.2;
   if (((g % 16) + 16) % 16 === 0) s += 0.6;
