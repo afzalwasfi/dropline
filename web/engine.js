@@ -321,7 +321,17 @@ export class Engine {
   skip() {
     if (!this.cur) return 'idle';
     const p = this.plan;
-    if (p && p.swapped) { this.urgent = 'skip'; return 'queued'; }
+    if (p && p.swapped) {
+      // the new song only just started and the old one is still fading: cut that tail short so the
+      // deck frees up now, then skip as soon as the next song is loaded
+      const now = this.ctx.currentTime, O = p.outDeck;
+      if (p.tFree > now + 0.5) {
+        for (const prm of [O.fader.gain, O.echoSend.gain, O.revSend.gain, O.echoOut.gain]) { hold(prm, now + 0.02); prm.linearRampToValueAtTime(0, now + 0.3); }
+        p.tFree = now + 0.35; p.tEnd = Math.min(p.tEnd, now + 0.3);
+      }
+      this.urgent = 'skip';
+      return 'queued';
+    }
     if (p && !this.cancelPlan()) return this.fastFinish(p) ? 'finishing' : 'mixing';
     this.urgent = 'skip';
     return 'skipping';

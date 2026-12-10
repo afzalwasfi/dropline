@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine soak</title></head>
+<body style="margin:0"><iframe id="f" src="index.html" style="width:1500px;height:1100px;border:0"></iframe><pre id="out"></pre>
+<script>
+// Real-time soak: Hook Party for a few minutes (swap-to-swap times), a Skip, then Full Energy.
+const res = { errors: [], swaps: [], skips: [] };
+const out = document.getElementById('out');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const f = document.getElementById('f');
+const P = new URLSearchParams(location.search);
+f.addEventListener('load', async () => {
+  const w = f.contentWindow, d = w.document;
+  w.addEventListener('error', (e) => res.errors.push(e.message));
+  w.addEventListener('unhandledrejection', (e) => res.errors.push(String(e.reason && (e.reason.stack || e.reason))));
+  try {
+    while (!w.__dropline) await sleep(200);
+    w.localStorage.clear();
+    const dl = w.__dropline;
+    dl.settings.style = 'hooks'; dl.settings.replay = true;
+    d.getElementById('links').value = (P.get('q') || '').split('|').join('\n');
+    d.getElementById('btnAdd').click();
+    for (let i = 0; i < 180; i++) { await sleep(1000); if (dl.items.filter((x) => x.status === 'ready').length >= 4) break; }
+    d.getElementById('btnPlay').click();
+    let last = null, lastT = null, phaseEnd = +(P.get('hooks') || 300), total = +(P.get('total') || 420), skipped = false, switched = false;
+    for (;;) {
+      await sleep(250);
+      const e = dl.engine; if (!e) continue;
+      const now = e.ctx.currentTime;
+      const cur = e.cur && e.cur.item;
+      if (cur && cur !== last) {
+        const p = e.lastSwapPlan;
+        res.swaps.push({ t: +now.toFixed(1), style: dl.settings.style, title: cur.title.slice(0, 32), since: lastT == null ? null : +(now - lastT).toFixed(1) });
+        last = cur; lastT = now;
+      }
+      if (e.plan && !e.plan.loggedLabel) { e.plan.loggedLabel = true; res.swaps.push({ plan: e.plan.label, kind: e.plan.kind }); }
+      if (!skipped && now > 150 && e.cur && !e.plan) {
+        skipped = true; const t0 = now; const r = e.skip(); res.skips.push({ at: +t0.toFixed(1), result: r });
+        const before = e.cur.item;
+        for (let i = 0; i < 60; i++) { await sleep(250); if (e.cur && e.cur.item !== before) break; }
+        res.skips.push({ swappedAfter: +(e.ctx.currentTime - t0).toFixed(2), label: e.plan && e.plan.label });
+      }
+      if (!switched && now > phaseEnd) { switched = true; dl.settings.style = 'energy'; e.replan(); res.swaps.push({ switchTo: 'energy', t: +now.toFixed(1) }); }
+      if (now > total) break;
+      out.textContent = JSON.stringify(res);
+    }
+  } catch (e) { res.errors.push(String(e.stack || e)); }
+  await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+  out.textContent = 'DONE';
+});
+</script></body></html>
