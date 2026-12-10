@@ -12,4 +12,5 @@
     <string name="start_timeout">The DropLine engine did not respond in time.</string>
     <string name="retry">Retry</string>
     <string name="pick_audio">Choose audio files</string>
+    <string name="share_add_to_set">Add to DropLine set</string>
 </resources>

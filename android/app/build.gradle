@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.chaquo.python")
+    id("app.cash.paparazzi") version "1.3.4"   // UI screenshot tests (gradle :app:recordPaparazziDebug)
 }
 
 android {
@@ -35,6 +36,7 @@ android {
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    testOptions { unitTests { returnDefaultValues = true } }
 }
 
 chaquopy {
@@ -42,7 +44,7 @@ chaquopy {
         version = "3.12"
         buildPython("C:/Users/FreshUser/AppData/Local/Programs/Python/Python312/python.exe")
         pip {
-            install("yt-dlp")
+            install("yt-dlp==2026.12.06")   // tested on the PC without ffmpeg / JS runtime (see dropline_yt.py)
             install("certifi")   // CA bundle for yt-dlp's HTTPS requests
         }
     }
@@ -72,4 +74,15 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.6.0")          // artwork / thumbnails
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    testImplementation("junit:junit:4.13.2")                    // Paparazzi screenshot tests (UI)
+
+    // platform layer (data / playback / decode / youtube / audio)
+    implementation("androidx.media:media:1.7.0")               // AudioFocusRequestCompat / AudioManagerCompat
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+
+    // Listen Together (package party): libwebrtc (LiveKit's maintained build: its ADM can run the
+    // capture path WITHOUT the microphone, fed from the mix engine) + OkHttp for the PeerJS WebSocket.
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

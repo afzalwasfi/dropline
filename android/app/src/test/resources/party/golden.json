@@ -1,0 +1,97 @@
+{
+ "packs": [
+  {
+   "json": "{\"type\":\"hello\"}",
+   "hex": "81b474797065b568656c6c6f"
+  },
+  {
+   "json": "{\"type\":\"hello\",\"canRelay\":false}",
+   "hex": "82b474797065b568656c6c6fb863616e52656c6179c2"
+  },
+  {
+   "json": "{\"type\":\"assign\",\"parent\":\"host\",\"code\":\"ABC234\"}",
+   "hex": "83b474797065b661737369676eb6706172656e74b4686f7374b4636f6465b6414243323334"
+  },
+  {
+   "json": "{\"type\":\"feed\",\"child\":\"b3c1f0e2-6a1d-4c8e-9f00-123456789abc\"}",
+   "hex": "82b474797065b466656564b56368696c64d8002462336331663065322d366131642d346338652d396630302d313233343536373839616263"
+  },
+  {
+   "json": "{\"type\":\"meta\",\"title\":\"Levels (Radio Edit) — Ünïcødé 🎵\",\"channel\":\"Avicii\",\"ytId\":\"_ovdm2yX4MA\",\"bpm\":126.03,\"key\":\"8A\",\"keyName\":\"A minor\",\"next\":\"Summer\",\"mix\":\"Beatmatched 8-bar blend + bass swap\",\"listeners\":3}",
+   "hex": "8ab474797065b46d657461b57469746c65d800284c6576656c732028526164696f20456469742920e2809420c39c6ec3af63c3b864c3a920f09f8eb5b76368616e6e656cb6417669636969b479744964bb5f6f76646d327958344d41b362706dcb405f81eb851eb852b36b6579b23841b76b65794e616d65b741206d696e6f72b46e657874b653756d6d6572b36d6978d80023426561746d61746368656420382d62617220626c656e64202b20626173732073776170b96c697374656e65727303"
+  },
+  {
+   "json": "{\"type\":\"meta\",\"title\":\"x\",\"bpm\":128,\"ytId\":null,\"listeners\":0}",
+   "hex": "85b474797065b46d657461b57469746c65b178b362706dcc80b479744964c0b96c697374656e65727300"
+  },
+  {
+   "json": "{\"type\":\"count\",\"listeners\":300}",
+   "hex": "82b474797065b5636f756e74b96c697374656e657273cd012c"
+  },
+  {
+   "json": "{\"type\":\"children\",\"n\":2}",
+   "hex": "82b474797065b86368696c6472656eb16e02"
+  },
+  {
+   "json": "{\"a\":-1,\"b\":-32,\"c\":-33,\"d\":-200,\"e\":70000,\"f\":-70000,\"g\":5000000000,\"h\":0.1,\"i\":-2.5,\"j\":true,\"k\":false,\"l\":[1,\"two\",null]}",
+   "hex": "8cb161ffb162e0b163d0dfb164d1ff38b165ce00011170b166d2fffeee90b167d3000000012a05f200b168cb3fb999999999999ab169cbc004000000000000b16ac3b16bc2b16c9301b374776fc0"
+  },
+  {
+   "json": "{\"__peerData\":{\"type\":\"close\"}}",
+   "hex": "81ba5f5f706565724461746181b474797065b5636c6f7365"
+  },
+  {
+   "json": "{\"s\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+   "hex": "81b173d8012c787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+  }
+ ],
+ "sdps": [
+  {
+   "in": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n",
+   "out": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;stereo=1;sprop-stereo=1;maxaveragebitrate=256000;useinbandfec=1;cbr=0\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+  },
+  {
+   "in": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n",
+   "out": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1;maxaveragebitrate=256000;useinbandfec=1;cbr=0\r\na=rtcp-fb:111 transport-cc\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+  },
+  {
+   "in": "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=rtpmap:0 PCMU/8000\r\n",
+   "out": "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=rtpmap:0 PCMU/8000\r\n"
+  },
+  {
+   "in": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1;stereo=0;maxaveragebitrate=32000\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n",
+   "out": "v=0\r\no=- 1676535320665391559 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS dd3778eb-4c12-48ef-82a4-339af0bfde56\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendrecv\r\na=msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;stereo=1;sprop-stereo=1;maxaveragebitrate=256000;useinbandfec=1;cbr=0\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\na=ssrc:4070510355 cname:1dZVR9SU6eA4YzEK\r\na=ssrc:4070510355 msid:dd3778eb-4c12-48ef-82a4-339af0bfde56 1f8121dc-5618-4d66-aa1b-c2e06c4b43cd\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:wCTL\r\na=ice-pwd:Buqs73FuTNUqjQ0LQASQ2aX+\r\na=ice-options:trickle\r\na=fingerprint:sha-256 37:72:12:48:D5:4C:A1:08:6C:B0:FE:44:FF:51:15:C9:33:7B:DE:30:B7:B9:59:56:A0:A5:9E:20:8F:D0:70:B0\r\na=setup:actpass\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+  },
+  {
+   "in": "v=0\r\no=- 5556057599714327404 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:gZC9\r\na=ice-pwd:FfIv3lHYlrP/ZmZm9svHfSjM\r\na=ice-options:trickle\r\na=fingerprint:sha-256 F1:05:48:2E:64:59:9A:AF:24:73:56:6C:5A:1D:F9:37:4D:CA:A4:BB:91:09:C4:46:3F:CA:C3:F7:91:B2:63:D0\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:gZC9\r\na=ice-pwd:FfIv3lHYlrP/ZmZm9svHfSjM\r\na=ice-options:trickle\r\na=fingerprint:sha-256 F1:05:48:2E:64:59:9A:AF:24:73:56:6C:5A:1D:F9:37:4D:CA:A4:BB:91:09:C4:46:3F:CA:C3:F7:91:B2:63:D0\r\na=setup:active\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n",
+   "out": "v=0\r\no=- 5556057599714327404 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:gZC9\r\na=ice-pwd:FfIv3lHYlrP/ZmZm9svHfSjM\r\na=ice-options:trickle\r\na=fingerprint:sha-256 F1:05:48:2E:64:59:9A:AF:24:73:56:6C:5A:1D:F9:37:4D:CA:A4:BB:91:09:C4:46:3F:CA:C3:F7:91:B2:63:D0\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtcp-rsize\r\na=rtcp-xr:rcvr-rtt=all\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;stereo=1;sprop-stereo=1;maxaveragebitrate=256000;useinbandfec=1;cbr=0\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:9 G722/8000\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:13 CN/8000\r\na=rtpmap:110 telephone-event/48000\r\na=rtpmap:126 telephone-event/8000\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:gZC9\r\na=ice-pwd:FfIv3lHYlrP/ZmZm9svHfSjM\r\na=ice-options:trickle\r\na=fingerprint:sha-256 F1:05:48:2E:64:59:9A:AF:24:73:56:6C:5A:1D:F9:37:4D:CA:A4:BB:91:09:C4:46:3F:CA:C3:F7:91:B2:63:D0\r\na=setup:active\r\na=mid:1\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+  }
+ ],
+ "norm": [
+  [
+   "abc234",
+   "ABC234"
+  ],
+  [
+   " ab-c 2 34 x",
+   "ABC234"
+  ],
+  [
+   null,
+   ""
+  ],
+  [
+   "",
+   ""
+  ],
+  [
+   "ÄBC1234567",
+   "BC1234"
+  ],
+  [
+   "dropline-live-XYZ",
+   "DROPLI"
+  ]
+ ],
+ "_source": "Generated in Chrome from web/vendor/peerjs.min.js (peerjs.util.pack) and web/party.js (hiFi, normCode); see party/README.md"
+}

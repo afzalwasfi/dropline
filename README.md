@@ -9,9 +9,11 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 [![License: MIT](https://img.shields.io/badge/License-MIT-ff2d95.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20any%20browser-19e3ff.svg)](#-download)
 [![Latest release](https://img.shields.io/github/v/release/afzalwasfi/dropline?color=b26bff)](https://github.com/afzalwasfi/dropline/releases/latest)
-![Web Audio](https://img.shields.io/badge/engine-Web%20Audio%20API-3dffa8.svg)
+![Engine](https://img.shields.io/badge/engine-Web%20Audio%20%2B%20native%20Kotlin-3dffa8.svg)
 
-<img src="docs/screenshot-mixing.png" alt="DropLine mixing two tracks: beat-locked waveforms, EQ kills, crossfader mid-transition" width="900">
+<img src="docs/screenshot-mixing.png" alt="DropLine on desktop, mid-blend: two decks with beat-locked waveforms, EQ, the transition steps and the set queue" width="900">
+
+<img src="docs/screenshot-android.png" alt="The native Android app: Now Playing, the set, Listen Together and the set styles" width="900">
 
 </div>
 
@@ -24,12 +26,14 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 🎚️ **Real DJ transitions** | Beatmatched blends with bass swaps on the downbeat, high-pass filter sweeps, echo outs, reverb washes and filter drops |
 | 🥁 **Beat-locked sync** | Each beat of the incoming track is phase-locked to the outgoing one, with kick alignment measured at 0–9 ms. Works on tempo-drifting live recordings too |
 | 🎼 **Harmonic mixing** | Key detection in Camelot notation. Clashing keys get a drum-only blend so there are no sour chords |
-| 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it (Hook Party mode) |
+| 🔥 **Drops into the hook** | Finds every song's chorus or drop and mixes into it. Hook Party plays 40–50 s of each song, Full Energy plays 30–40 s of only the hottest parts |
+| ⏭️ **Skip, smoothly** | Skip lands on the next bar with a quick echo or filter exit instead of a hard cut. Not keen on the planned next song? Pick another |
 | 🧠 **Smart set order** | Chooses the next song by tempo, key and energy flow, and re-plans when a better match finishes loading |
 | 📺 **YouTube built in** | Paste a video link, a playlist link, or just type a song name |
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
 | 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |
 | 👥 **Listen Together** | Start a session and share a 6-character code. Any number of friends hear your live mix in sync from any phone or browser, with nothing to install |
+| 📱 **Native Android app** | Kotlin + Jetpack Compose with its own audio engine: lock-screen and headset controls, keeps playing with the screen off. No WebView |
 | 🌙 **Runs unattended** | Every transition is scheduled on the audio clock, so it stays tight in a background tab or with the phone screen off |
 
 ## 📥 Download
@@ -40,7 +44,7 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 |---|---|---|
 | 🪟 **Windows** | `DropLine-Setup.exe` | Per-user install with Start Menu and Desktop shortcuts. No Python needed |
 | 🪟 Windows (portable) | `DropLine.exe` | Run it from anywhere |
-| 🤖 **Android** | `DropLine.apk` | Standalone. Keeps mixing with the screen off |
+| 🤖 **Android** | `DropLine.apk` | Native app (Android 8+). Keeps mixing with the screen off, with media controls on the lock screen |
 
 > **Windows SmartScreen:** the builds aren't code-signed, so click **More info → Run anyway**.
 >
@@ -58,13 +62,15 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 |---|---|
 | `Space` | Pause / resume |
 | `N` | **Mix now**: transition at the next phrase |
+| `S` | **Skip**: move on to the next song within a bar or two |
 | `⤒` on a song | Play this song next |
 
 ### Set styles
 
 | Style | Plays | Mixing |
 |---|---|---|
-| **Hook Party** *(default)* | ~70 s per song, starting at the hook | Quick, punchy blends and drops |
+| **Hook Party** *(default)* | 40–50 s per song, starting at the hook | Smooth 8-bar blends into every chorus or drop |
+| **Full Energy** | 30–40 s per song, only the hottest parts | Fast 4-bar blends, high-energy songs first, peak-time pace |
 | **Club Mix** | ~2.5 min per song | Long beatmatched blends |
 | **Full Songs** | Whole songs | Each outro blended into the next intro |
 
@@ -99,18 +105,18 @@ The host streams the finished mix itself (stereo Opus at 256 kbps) over WebRTC, 
 - **Downbeats:** from harmonic change, energy rises and section-change votes.
 - **Structure:** 8-bar phrases, section boundaries from novelty, and the hook found through chroma self-similarity (repetition) combined with energy.
 - **Key:** Krumhansl/Temperley profiles in Camelot notation.
-- **Loudness:** BS.1770-style gated LUFS.
+- **Loudness:** BS.1770-style gated LUFS, measured on the main sections and per bar, so a quiet intro doesn't make a song too loud.
 </details>
 
 <details>
 <summary><b>Transitions</b></summary>
 
-- **Beatmatched blend:**
-  1. Both decks meet at a halfway tempo, and the outgoing deck glides there gradually.
-  2. The incoming track starts with its bass killed and mids dipped.
-  3. The bass swap happens exactly on the downbeat of a phrase.
-  4. The outgoing track leaves with a high-pass sweep, a fade and an echo tail.
-  5. Afterwards the new song glides back to its original tempo.
+- **Beatmatched three-phase EQ blend** (how club DJs mix):
+  1. Both decks meet at a halfway tempo (up to 10% apart); the outgoing deck glides there over 8–16 bars.
+  2. *Hats in:* the incoming track enters with its bass killed and mids low, under a sweeping high-pass filter.
+  3. *Mids cross:* the incoming mids rise while the outgoing mids and highs ease back.
+  4. *Bass swap:* exactly on the downbeat of a phrase, then the outgoing track leaves with an equal-power fade and an echo tail.
+  5. Afterwards the new song glides back to its original tempo. Gain riding keeps the loudness level through the whole blend.
 - **Drum-only blend:** used when keys clash. Only drums and hats overlap.
 - **Echo out, reverb wash or filter fade, then a drop:** used when tempos are more than 8% apart. The next song slams in on the phrase.
 - **Half and double time:** tempo matching treats 87 BPM and 174 BPM as compatible.
@@ -128,7 +134,7 @@ python server.py          # opens http://127.0.0.1:8765
 On Windows you can also double-click `Start DropLine.bat` (it updates yt-dlp first).
 
 - **Windows installer:** see [`desktop/build-windows.bat`](desktop/) (PyInstaller + IExpress).
-- **Android APK:** see [`android/README-android.md`](android/) (Gradle + Chaquopy, which embeds Python and yt-dlp).
+- **Android APK:** see [`android/README-android.md`](android/README-android.md) (Kotlin, Jetpack Compose, Media3; Chaquopy embeds yt-dlp for YouTube).
 
 ## 📂 Project structure
 
@@ -142,7 +148,10 @@ web/
   party.js              Listen Together: WebRTC host/relay tree (PeerJS)
   listen.html           listener page (also hosted on GitHub Pages)
 desktop/                Windows launcher + installer build
-android/                Android app (WebView + embedded Python server)
+android/
+  core/                 pure-Kotlin analyser + mix engine (a port of the web engine, tested against it)
+  app/                  native Android app: Compose UI, Media3 playback, MediaCodec decoding,
+                        yt-dlp bridge, native Listen Together (WebRTC)
 ```
 
 ## ❓ Troubleshooting
@@ -150,6 +159,7 @@ android/                Android app (WebView + embedded Python server)
 - **YouTube stopped working:** YouTube changes often.
   - Source installs: update yt-dlp with `pip install -U yt-dlp`.
   - Windows app: it fetches the newest yt-dlp automatically.
+- **"Sign in to confirm you're not a bot":** YouTube sometimes blocks automated downloads, mostly after many requests in a row. DropLine retries with other clients and skips the song for a while; wait a few minutes, or use local files.
 - **No sound:** browsers need one click (Start) before they play audio. Check the volume slider.
 - **Friends can't join:** the host must stay online with DropLine open, and both sides need internet access. Codes stop working when the host ends the session.
 - **Port already in use:** DropLine picks the next free port and prints it in the console.
