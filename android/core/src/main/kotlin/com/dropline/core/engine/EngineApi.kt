@@ -24,6 +24,8 @@ data class Settings(
     val harmonic: Boolean = true,
     val smart: Boolean = true,
     val fx: Boolean = true,
+    /** Random set order: random first song, any of the few best-fitting next songs, no bias to list order. */
+    val shuffle: Boolean = false,
 )
 
 /** What the engine needs from the app (same roles as the JS hooks object). */

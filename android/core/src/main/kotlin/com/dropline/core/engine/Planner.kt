@@ -181,23 +181,29 @@ object Planner {
         if (cands.isEmpty()) return null
         val pinned = cands.filter { it.pinned }
         if (pinned.isNotEmpty()) return pinned.minBy { it.index }
-        if (!settings.smart || curA == null) return cands.minBy { it.index }
+        if (!settings.smart || curA == null) return if (settings.shuffle) cands.random(random) else cands.minBy { it.index }
         // two-step look-ahead: also value how well the candidate leads on to the rest of the set,
         // so tempo/key outliers don't get stranded and force a hard cut later
         val pool = if (cands.size > 60) cands.shuffled(random).take(60) else cands
-        var best: Candidate<T>? = null
-        var bestS = Double.NEGATIVE_INFINITY
-        for (c in cands) {
-            var s = mixScore(curA, c.a, settings).total - c.index * 0.004 + random.nextDouble() * 0.03
+        val bias = if (settings.shuffle) 0.0 else 0.004 // without shuffle, prefer the order the songs were added in
+        val scored = cands.map { c ->
+            var s = mixScore(curA, c.a, settings).total - c.index * bias + random.nextDouble() * 0.03
             if (cands.size > 2) {
                 var ahead = 0.0
                 for (d in pool) if (d !== c) ahead = max(ahead, mixScore(c.a, d.a, settings).total)
                 s += 0.35 * ahead
             }
-            if (s > bestS) { bestS = s; best = c }
-        }
-        return best
+            c to s
+        }.sortedByDescending { it.second }
+        if (!settings.shuffle) return scored[0].first
+        // shuffle: any of the few best-fitting songs, so the order changes every set but every mix still fits
+        val top = scored[0].second
+        return scored.filter { it.second >= top - SHUFFLE_MARGIN }.take(SHUFFLE_TOP).random(random).first
     }
+
+    /** Shuffle picks at random among the songs that fit (nearly) as well as the best one. */
+    const val SHUFFLE_MARGIN = 0.1
+    const val SHUFFLE_TOP = 5
 
     /** Where the incoming track should become "the" track (the swap / drop point). kind = "blend" | "cut". */
     fun entryBarFor(b: Analysis, style: Style, kind: String = "blend"): Int {

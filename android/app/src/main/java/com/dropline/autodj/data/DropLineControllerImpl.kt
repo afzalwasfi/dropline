@@ -57,7 +57,7 @@ class DropLineControllerImpl(
     private val lock = Any()
     private val engineLock = Any()
     private val model = QueueModel(clock, random)
-    @Volatile private var settings = Settings()
+    @Volatile private var settings = Settings(shuffle = SavedSettings().shuffle) // fresh install: app defaults
     @Volatile private var replay = true
     @Volatile private var volume = 0.9f
     @Volatile private var ducked = false
@@ -79,7 +79,7 @@ class DropLineControllerImpl(
 
     init {
         runCatching { store.loadSettings() }.getOrNull()?.let { s ->
-            settings = Settings(Style.of(s.style), harmonic = s.harmonic, smart = s.smart, fx = s.fx)
+            settings = Settings(Style.of(s.style), harmonic = s.harmonic, smart = s.smart, fx = s.fx, shuffle = s.shuffle)
             replay = s.replay
             volume = s.volume.coerceIn(0f, 1f)
         }
@@ -206,7 +206,7 @@ class DropLineControllerImpl(
         val start = mutableListOf<Pair<Item, PrepareRequest>>()
         synchronized(lock) {
             while (active < QueueModel.MAX_ACTIVE) {
-                val it = model.nextToProcess() ?: break
+                val it = model.nextToProcess(settings.shuffle) ?: break
                 active++
                 it.status = if (it.kind == Kind.YT) ItemStatus.DOWNLOADING else ItemStatus.DECODING
                 it.progress = null
@@ -492,9 +492,9 @@ class DropLineControllerImpl(
         requestPublish()
     }
 
-    override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?) {
+    override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) {
         val old = settings
-        settings = old.copy(smart = smart ?: old.smart, harmonic = harmonic ?: old.harmonic, fx = fx ?: old.fx)
+        settings = old.copy(smart = smart ?: old.smart, harmonic = harmonic ?: old.harmonic, fx = fx ?: old.fx, shuffle = shuffle ?: old.shuffle)
         if (replay != null) this.replay = replay
         if (settings != old) engine?.let { it.settings = settings; it.replan() }
         saveSettings()
@@ -555,7 +555,7 @@ class DropLineControllerImpl(
     // ================================================================ persistence
     private fun saveSettings() {
         val s = settings
-        val saved = SavedSettings(s.style.id, s.smart, s.harmonic, s.fx, replay, volume)
+        val saved = SavedSettings(s.style.id, s.smart, s.harmonic, s.fx, replay, volume, s.shuffle)
         scope.launch(ioDispatcher) { runCatching { store.saveSettings(saved) } }
     }
 

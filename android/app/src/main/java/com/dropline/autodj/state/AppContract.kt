@@ -92,7 +92,7 @@ interface DropLineController {
 
     // settings
     fun setStyle(style: Style)
-    fun setOption(smart: Boolean? = null, harmonic: Boolean? = null, fx: Boolean? = null, replay: Boolean? = null)
+    fun setOption(smart: Boolean? = null, harmonic: Boolean? = null, fx: Boolean? = null, replay: Boolean? = null, shuffle: Boolean? = null)
 
     // Listen Together
     fun startParty()

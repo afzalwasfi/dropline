@@ -43,6 +43,7 @@ data class SavedSettings(
     val fx: Boolean = true,
     val replay: Boolean = true,
     val volume: Float = 0.9f,
+    val shuffle: Boolean = true,
 )
 
 @Serializable

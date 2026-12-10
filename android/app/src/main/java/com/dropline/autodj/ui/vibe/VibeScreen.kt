@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlife
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,7 +88,7 @@ private fun styleAccent(s: Style): Color = when (s) {
 fun VibeScreen(
     state: AppState,
     onStyle: (Style) -> Unit,
-    onOption: (smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?) -> Unit,
+    onOption: (smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     versionName: String = "2.0",
@@ -111,13 +112,15 @@ fun VibeScreen(
             Spacer(Modifier.height(24.dp))
             SectionHeader("Mixing")
             Column(Modifier.clip(RoundedCornerShape(20.dp)).background(DL.Panel).border(1.dp, DL.Line, RoundedCornerShape(20.dp))) {
-                ToggleRow(Icons.Rounded.AutoAwesome, "Smart order", "Picks the next song by tempo, key & energy", state.settings.smart) { onOption(it, null, null, null) }
+                ToggleRow(Icons.Rounded.AutoAwesome, "Smart order", "Picks the next song by tempo, key & energy", state.settings.smart) { onOption(it, null, null, null, null) }
                 HorizontalDivider(color = DL.Line, modifier = Modifier.padding(start = 64.dp))
-                ToggleRow(Icons.Rounded.MusicNote, "Harmonic mixing", "Camelot-aware, avoids key clashes", state.settings.harmonic) { onOption(null, it, null, null) }
+                ToggleRow(Icons.Rounded.Shuffle, "Shuffle", "A different order every set, still only songs that mix well", state.settings.shuffle) { onOption(null, null, null, null, it) }
                 HorizontalDivider(color = DL.Line, modifier = Modifier.padding(start = 64.dp))
-                ToggleRow(Icons.Rounded.Waves, "FX transitions", "Echo outs, filter sweeps, reverb washes", state.settings.fx) { onOption(null, null, it, null) }
+                ToggleRow(Icons.Rounded.MusicNote, "Harmonic mixing", "Camelot-aware, avoids key clashes", state.settings.harmonic) { onOption(null, it, null, null, null) }
                 HorizontalDivider(color = DL.Line, modifier = Modifier.padding(start = 64.dp))
-                ToggleRow(Icons.Rounded.AllInclusive, "Never stop", "Re-plays the set when the queue runs out", state.replay) { onOption(null, null, null, it) }
+                ToggleRow(Icons.Rounded.Waves, "FX transitions", "Echo outs, filter sweeps, reverb washes", state.settings.fx) { onOption(null, null, it, null, null) }
+                HorizontalDivider(color = DL.Line, modifier = Modifier.padding(start = 64.dp))
+                ToggleRow(Icons.Rounded.AllInclusive, "Never stop", "Re-plays the set when the queue runs out", state.replay) { onOption(null, null, null, it, null) }
             }
             Spacer(Modifier.height(24.dp))
             MixLog(state.log)
