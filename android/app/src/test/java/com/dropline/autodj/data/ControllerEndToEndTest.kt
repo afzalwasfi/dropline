@@ -42,6 +42,9 @@ class ControllerEndToEndTest {
 
     private val pcmLoads = ConcurrentHashMap<Long, AtomicInteger>()
     private val analyses = ConcurrentHashMap<String, Analysis>()
+    @Volatile private var pcmDelayMs = 30L
+    private val pcmInFlight = AtomicInteger()
+    private val pcmMaxInFlight = AtomicInteger()
 
     private inner class FakeSource : TrackSource {
         override suspend fun resolve(query: String): List<YtItem> {
@@ -57,7 +60,8 @@ class ControllerEndToEndTest {
         }
         override suspend fun loadPcm(track: Track, sampleRate: Int): Pcm {
             pcmLoads.getOrPut(track.uid) { AtomicInteger() }.incrementAndGet()
-            delay(30)
+            pcmMaxInFlight.accumulateAndGet(pcmInFlight.incrementAndGet(), ::maxOf)
+            try { delay(pcmDelayMs) } finally { pcmInFlight.decrementAndGet() }
             return TestTracks.pcm(sampleRate, analyses[track.ytId!!]!!.duration, 80.0 + track.uid * 10)
         }
         override suspend fun describeLocal(uri: String) = LocalFileInfo(uri, "local.mp3", 10L, "audio/mpeg")
@@ -192,6 +196,38 @@ class ControllerEndToEndTest {
         override fun setMeta(meta: PartyMeta) {}
         override fun setListenVolume(v: Float) { volumes += v }
         override fun release() {}
+    }
+
+    /**
+     * Shuffle on, engine picks its next track before the prefetch fires (the usual order on a phone:
+     * the audio thread ticks every few ms, the prefetch waits 300 ms). The prefetch must not roll a
+     * second, different random pick and decode it alongside the engine's own load.
+     */
+    @Test fun shuffledPrefetchNeverDecodesASecondTrackAlongsideTheEnginesPick() {
+        val h = FakeHost()
+        pcmDelayMs = 250   // a decode is slower than the prefetch delay, like on a phone
+        val lc = DropLineControllerImpl(FakeSource(), MemStore(), h, { _, _ -> party }, scope, prefetchDelayMs = 60, random = Random(11))
+        try {
+            lc.publishNow()
+            assertTrue("shuffle is the default", lc.state.value.settings.shuffle)
+            lc.setOption(smart = false)   // every track is a candidate, so two picks really differ
+            lc.addText("x")
+            waitFor(what = "ready") { lc.publishNow(); lc.state.value.queue.count { it.status == ItemStatus.READY } == 5 }
+            lc.playPause()
+            val e = h.engine!!
+            val buf = FloatArray(1024 * 2)
+            val starts = mutableListOf<Long>()
+            for (b in 0 until (300.0 * sr / 1024).toInt()) {
+                e.render(buf, 1024)
+                e.tick()
+                waitFor(5000, "engine load") { !e.snapshot().busy }
+                e.snapshot().current?.track?.uid?.let { if (starts.lastOrNull() != it) starts += it }
+                if (b % 10 == 0) Thread.sleep(3)   // give the (delayed) prefetch real time to fire
+            }
+            assertTrue("several tracks played: $starts", starts.size >= 4)
+            // the prefetch reuses the engine's pick instead of decoding a second track at the same time
+            assertEquals("decodes running at once (loads $pcmLoads)", 1, pcmMaxInFlight.get())
+        } finally { lc.release() }
     }
 
     /** A phone call while listening mutes the party stream and keeps the session; it never starts the local mix. */

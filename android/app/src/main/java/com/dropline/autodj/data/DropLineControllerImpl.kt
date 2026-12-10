@@ -217,12 +217,22 @@ class DropLineControllerImpl(
         for ((it, req) in start) scope.launch { process(it, req) }
     }
 
+    /** Decode for the engine, with its time in the perf log (adb logcat -s DropLinePerf). */
+    private suspend fun timedPcm(track: Track, rate: Int): Pcm {
+        val t0 = System.nanoTime()
+        return source.loadPcm(track, rate).also { perf("decoded “${track.title.take(40)}” in ${(System.nanoTime() - t0) / 1_000_000} ms") }
+    }
+
+    private fun perf(msg: String) { runCatching { android.util.Log.i("DropLinePerf", msg) } }
+
     private suspend fun process(it: Item, req: PrepareRequest) {
         try {
+            val t0 = System.nanoTime()
             val a = source.prepare(req) { st, p ->
                 synchronized(lock) { if (it.status != ItemStatus.ERROR) { it.status = st; it.progress = p } }
                 requestPublish()
             }
+            perf("prepared “${it.title.take(40)}” in ${(System.nanoTime() - t0) / 1_000_000} ms (${"%.1f".format(Locale.US, a.bpm)} BPM ${a.key.camelot})")
             synchronized(lock) { model.ready(it, a) }
         } catch (e: CancellationException) {
             throw e
@@ -242,6 +252,7 @@ class DropLineControllerImpl(
         override fun pickNext(current: MixTrack?): MixTrack? {
             val r = synchronized(lock) {
                 val it = model.pickNext(current?.track?.uid, current?.a, settings, replay) ?: return@synchronized null
+                enginePickAfter = current?.track?.uid
                 MixTrack(it.toTrack(), it.analysis!!)
             }
             requestPublish()
@@ -250,7 +261,7 @@ class DropLineControllerImpl(
 
         override suspend fun loadBuffer(track: Track): Pcm {
             val rate = engine?.sampleRate ?: error("engine not running")
-            return pcm.get(track.uid) { source.loadPcm(track, rate) }
+            return pcm.get(track.uid) { timedPcm(track, rate) }
         }
 
         override fun shouldReplan(plan: PlanInfo): Boolean = synchronized(lock) {
@@ -310,14 +321,20 @@ class DropLineControllerImpl(
             val p = snap.plan
             if (snap.current?.track?.uid != started.track.uid || (p != null && !p.swapped)) return@launch
             val pick = synchronized(lock) {
+                // the engine already picked (and is loading) the track after this one: that load is the prefetch.
+                // Choosing again would, with shuffle, roll a different track and decode two at once.
+                if (enginePickAfter == started.track.uid) return@synchronized null
                 val it = model.choose(started.track.uid, started.a, settings, replay) ?: return@synchronized null
                 model.prefetch = started.track.uid to it.uid
                 it.toTrack()
             } ?: return@launch
             requestPublish()
-            try { pcm.get(pick.uid) { source.loadPcm(pick, e.sampleRate) } } catch (c: CancellationException) { throw c } catch (_: Throwable) {}
+            try { pcm.get(pick.uid) { timedPcm(pick, e.sampleRate) } } catch (c: CancellationException) { throw c } catch (_: Throwable) {}
         }
     }
+
+    /** Uid of the track the engine last picked a successor for (null = the first track). Guarded by [lock]. */
+    private var enginePickAfter: Long? = null
 
     @Volatile private var warming = false
 
@@ -337,7 +354,7 @@ class DropLineControllerImpl(
         }
         warming = true
         scope.launch {
-            try { pcm.get(pick.uid) { source.loadPcm(pick, rate) } }
+            try { pcm.get(pick.uid) { timedPcm(pick, rate) } }
             catch (c: CancellationException) { throw c } catch (_: Throwable) {}
             finally { warming = false }
         }

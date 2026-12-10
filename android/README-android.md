@@ -25,10 +25,13 @@ set JAVA_HOME=<path to JDK 17>
 set ANDROID_HOME=<path to the Android SDK>
 gradle :core:test               rem analyser + engine tests on the PC
 gradle :app:testDebugUnitTest   rem app tests (queue, controller, party protocol, UI screenshots)
-gradle :app:assembleDebug       rem app\build\outputs\apk\debug\app-debug.apk
+gradle :app:assembleRelease -Pminify=true             rem phones (arm64): app\build\outputs\apk\release\app-release.apk
+gradle :app:assembleRelease -Pminify=true -Pabis=x86_64 rem the same for the emulator
 ```
 
-`build-apk.bat` does the same, then copies the APK to `..\DropLine.apk`. Edit the paths at the top of it for your machine.
+The release build is shrunk and optimised with R8 (keep rules in `app/proguard-rules.pro`) and signed with the
+same key as the earlier releases, so it installs over them. `build-apk.bat` builds it, then copies the APK to
+`..\DropLine.apk`. Edit the paths at the top of it for your machine.
 
 - **Screenshot tests** use [Paparazzi](https://github.com/cashapp/paparazzi). To re-record them, run `gradle :app:recordPaparazziDebug`.
 - **Fixtures:** the analyser and engine tests read reference audio and analysis from `core/fixtures/`. The folder is git-ignored; export it from `web/fixturetest.html` with the server started as `DROPLINE_DEV=1`. Tests that need it skip themselves when it's missing.
