@@ -9,6 +9,8 @@ export const PUBLIC_LISTEN_URL = 'https://afzalwasfi.github.io/dropline/listen.h
 const ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_DIRECT = 4;   // listeners fed directly by the host
 const MAX_RELAY = 3;    // listeners each listener may relay to
+const OPEN_TIMEOUT = 15000; // ms to wait for a connection to the host to open
+const OPEN_TRIES = 3;   // give up and say so after this many attempts that never open
 const PEER_OPTS = {
   debug: 1,
   config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }] },
@@ -146,7 +148,7 @@ export class PartyListener {
   constructor(code, { onStream, onMeta, onStatus } = {}) {
     this.code = normCode(code);
     this.onStream = onStream || (() => {}); this.onMeta = onMeta || (() => {}); this.onStatus = onStatus || (() => {});
-    this.children = new Map(); this.stream = null; this.mediaCall = null; this.closed = false; this.retries = 0;
+    this.children = new Map(); this.stream = null; this.mediaCall = null; this.closed = false; this.retries = 0; this.unopened = 0;
   }
   async start() {
     this.onStatus('connecting', 'Connecting…');
@@ -161,16 +163,35 @@ export class PartyListener {
   }
   connectHost() {
     if (this.closed) return;
-    const conn = this.peer.connect(PREFIX + this.code, { reliable: true });
+    const conn = this.peer.connect(PREFIX + this.code, { reliable: true }); // undefined while the session server is unreachable
     this.hostConn = conn;
-    conn.on('open', () => { this.retries = 0; this.hello(); });
+    let opened = false, done = false;
+    // PeerJS emits no 'close' for a connection that never opened, so that case needs its own timeout
+    const neverOpened = () => {
+      if (opened || done) return;
+      done = true; clearTimeout(this.openTimer);
+      try { conn && conn.close(); } catch { /* */ }
+      if (!this.closed && !this.ended) this.hostUnreachable(conn ? 1500 : 6000); // give the session server time to come back
+    };
+    clearTimeout(this.openTimer);
+    if (!conn) { neverOpened(); return; }
+    this.openTimer = setTimeout(neverOpened, OPEN_TIMEOUT);
+    conn.on('error', neverOpened);
+    conn.on('open', () => { opened = true; clearTimeout(this.openTimer); this.retries = 0; this.unopened = 0; this.hello(); });
     conn.on('data', (m) => this.onMsg(m));
     conn.on('close', () => {
-      if (this.closed || this.ended) return;
+      if (done || this.closed || this.ended) return;
+      done = true;
       this.onStatus('reconnecting', 'Lost the host — reconnecting…');
       if (this.retries++ < 6) setTimeout(() => this.connectHost(), 2500);
       else this.onStatus('ended', 'The session has ended.');
     });
+  }
+  hostUnreachable(retryIn) {
+    if (++this.unopened < OPEN_TRIES) {
+      this.onStatus('connecting', `Still trying to reach the host (attempt ${this.unopened + 1} of ${OPEN_TRIES})…`);
+      setTimeout(() => this.connectHost(), retryIn);
+    } else this.onStatus('unreachable', 'Could not reach the host. A VPN or a strict network on either side can block the connection. Turn off any VPN on both devices, or try another network, then join again.');
   }
   hello() {
     try { this.hostConn.send({ type: 'hello' }); } catch { /* */ }
@@ -219,7 +240,7 @@ export class PartyListener {
   }
   close() {
     this.closed = true;
-    clearTimeout(this.watchdog);
+    clearTimeout(this.watchdog); clearTimeout(this.openTimer);
     for (const c of this.children.values()) try { c.close(); } catch { /* */ }
     try { this.peer && this.peer.destroy(); } catch { /* */ }
   }

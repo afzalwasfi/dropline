@@ -150,8 +150,8 @@ async function join() {
     },
     onStatus(kind, text) {
       $('#status').textContent = kind === 'live' ? 'You\'re hearing the host\'s live mix.' : text;
-      setBadge(kind, { live: 'LIVE', connecting: 'CONNECTING', joining: 'JOINING', reconnecting: 'RECONNECTING', ended: 'ENDED', notfound: 'NOT FOUND', error: 'ERROR' }[kind] || kind.toUpperCase());
-      if (kind === 'notfound') { leave(); $('#err').textContent = text; }
+      setBadge(kind, { live: 'LIVE', connecting: 'CONNECTING', joining: 'JOINING', reconnecting: 'RECONNECTING', ended: 'ENDED', notfound: 'NOT FOUND', unreachable: 'NO CONNECTION', error: 'ERROR' }[kind] || kind.toUpperCase());
+      if (kind === 'notfound' || kind === 'unreachable') { leave(); $('#err').textContent = text; }
     },
   });
   try { await listener.start(); }
