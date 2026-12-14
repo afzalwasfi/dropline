@@ -240,6 +240,7 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         private var hostConn: RtcPeer.DataConn? = null
         private var call: RtcPeer.MediaConn? = null
         private var retries = 0
+        private var unopened = 0                             // attempts in a row that never reached the host
         private var closed = false
         private var ended = false
         private var gotStream = false
@@ -276,10 +277,20 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
             val p = peer ?: return
             val c = p.connect(PartyCodes.peerId(code), reliable = true)
             hostConn = c
-            c.onOpen = { retries = 0; hello() }
+            var opened = false
+            c.onOpen = { opened = true; retries = 0; unopened = 0; hello() }
             c.onData = { m -> if (m is Map<*, *>) onMsg(m) }
-            c.onClose = { if (hostConn === c) hostLost() }
-            scope.launch { delay(20_000); if (hostConn === c && !c.open && !c.closed) c.close() } // never opened: retry
+            c.onClose = { if (hostConn === c) { if (opened) hostLost() else hostUnreachable() } }
+            scope.launch { delay(OPEN_TIMEOUT_MS); if (hostConn === c && !c.open && !c.closed) c.close() } // never opened: retry
+        }
+
+        /** No route to the host (web/party.js hostUnreachable): a few tries, then say why instead of "session has ended". */
+        private fun hostUnreachable() {
+            if (closed || ended) return
+            if (++unopened < OPEN_TRIES) {
+                show("Still trying to reach the host (attempt ${unopened + 1} of $OPEN_TRIES)…")
+                scope.launch { delay(1500); connectHost() }
+            } else finish(error = "Could not reach the host. A VPN or a strict network on either side can block the connection. Turn off any VPN on both devices, or try another network, then join again.")
         }
 
         private fun hostLost() {
@@ -361,6 +372,8 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
 
     companion object {
         private const val TAG = "PartyManager"
+        private const val OPEN_TIMEOUT_MS = 15_000L          // same limits as web/party.js
+        private const val OPEN_TRIES = 3
         private val SCHED = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "listen-together-timer").apply { isDaemon = true } }
     }
 }
