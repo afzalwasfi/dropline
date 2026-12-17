@@ -1,5 +1,6 @@
 package com.dropline.autodj.party
 
+import com.dropline.autodj.state.ChatLine
 import com.dropline.autodj.state.PartyMeta
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -114,5 +115,42 @@ class PartyProtocolTest {
         val hello = Golden.packs.first { it.json == """{"type":"hello","canRelay":false}""" }
         assertEquals(hello.hex, Golden.hex(BinaryPack.pack(PartyMessages.hello(canRelay = false))))
         assertFalse(PartyMessages.metaOf(mapOf("type" to "meta")).title.isBlank())
+    }
+
+    // ------------------------------------------------------------ chat + requests (docs/listen-together-chat.md)
+    @Test fun helloWithNameKeepsTheOldBytesWhenNameless() {
+        val old = Golden.packs.first { it.json == """{"type":"hello","canRelay":false}""" }
+        assertEquals(old.hex, Golden.hex(BinaryPack.pack(PartyMessages.hello(false, null))))
+        assertEquals(old.hex, Golden.hex(BinaryPack.pack(PartyMessages.hello(false, "  "))))
+        assertEquals(listOf("type", "canRelay", "name"), PartyMessages.hello(false, "Sam").keys.toList())
+    }
+
+    @Test fun chatMessagesSurviveBinaryPack() {
+        val line = ChatLine("id1", "Sam", "héllo 😀", 1_700_000_000_123L, host = false, system = false)
+        val wire = BinaryPack.unpack(BinaryPack.pack(PartyChat.chatMessage(line))) as Map<*, *>
+        assertEquals(line, PartyMessages.chatOf(wire))
+        val hist = BinaryPack.unpack(BinaryPack.pack(mapOf("type" to "chathist", "msgs" to listOf(PartyChat.chatMessage(line), PartyChat.chatMessage(line.copy(id = "id2")))))) as Map<*, *>
+        assertEquals(2, (hist["msgs"] as List<*>).size)
+        for (m in listOf(PartyMessages.request("Levels"), PartyMessages.chat("hi"), PartyMessages.rename("Kim"))) {
+            assertEquals(m, (BinaryPack.unpack(BinaryPack.pack(m)) as Map<*, *>).toMap())
+        }
+    }
+
+    @Test fun chatOfDistrustsTheWire() {
+        assertNull(PartyMessages.chatOf(mapOf("type" to "chat", "name" to "x")))                       // no text
+        assertNull(PartyMessages.chatOf(mapOf("text" to 5)))
+        val l = PartyMessages.chatOf(mapOf("name" to "<b>Eve</b>\u202E", "text" to "x".repeat(900), "id" to 17, "ts" to 5.0, "host" to true))!!
+        assertEquals("bEve/b", l.name); assertEquals(300, l.text.length); assertEquals("17", l.id); assertTrue(l.host)
+        val sys = PartyMessages.chatOf(mapOf("name" to "ignored", "text" to "Sam joined", "sys" to true, "host" to true, "id" to "s1"))!!
+        assertTrue(sys.system); assertFalse(sys.host); assertEquals("", sys.name)
+    }
+
+    @Test fun hostFlagsAreAdvertisedInMeta() {
+        val f = PartyMessages.hostFlags(requests = false, hostName = "Maya")
+        assertEquals(mapOf("chat" to true, "requests" to false, "hostName" to "Maya"), f)
+        val meta = LinkedHashMap(PartyMessages.metaFields(PartyMeta(title = "Levels"))).apply { putAll(f) }
+        val wire = BinaryPack.unpack(BinaryPack.pack(LinkedHashMap<String, Any?>().apply { put("type", "meta"); putAll(meta); put("listeners", 2) })) as Map<*, *>
+        assertEquals(true, wire["chat"]); assertEquals(false, wire["requests"]); assertEquals("Maya", wire["hostName"])
+        assertEquals("Levels", PartyMessages.metaOf(wire).title)          // an old listener still reads the meta
     }
 }

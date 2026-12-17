@@ -62,6 +62,9 @@ interface Store {
     fun saveSettings(s: SavedSettings)
     fun loadQueue(): List<SavedItem>
     fun saveQueue(items: List<SavedItem>)
+    /** The Listen Together username (null = none chosen yet). */
+    fun loadUserName(): String? = null
+    fun saveUserName(name: String) {}
 }
 
 /** Called back by the host for system-initiated transport changes (audio focus, noisy, media buttons). */

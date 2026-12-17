@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine Auto vibe test</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+// Auto vibe: (1) the random roll (seeded, so deterministic), (2) the next-song choice, (3) every transition mode planned by the real
+// engine, with every EQ automation event it schedules recorded, so the gain of each band of each deck can be read at any moment:
+// low = bass/kick, mid = the vocal band, high = hats. Checks which song's band is audible when, and that two basslines or two
+// vocal bands are never up together. (An offline render is also made to check the limiter ceiling.)
+import { analyzeBytes } from './analysis.js';
+import { Engine } from './engine.js';
+import { STYLES, rollAuto, AUTO_MODES, chooseNext, barTime } from './planner.js';
+const out = document.getElementById('out');
+const res = { checks: [], errors: [], failed: 0, modes: {} };
+const check = (name, ok, extra) => { res.checks.push(`${ok ? 'PASS' : 'FAIL'} ${name}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); if (!ok) res.failed++; out.textContent = JSON.stringify(res, null, 1); };
+window.addEventListener('error', (e) => res.errors.push(e.message));
+window.addEventListener('unhandledrejection', (e) => res.errors.push(String(e.reason && (e.reason.stack || e.reason))));
+const SR = 44100;
+function wav(ch) {
+  const n = ch.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, ch[i])) * 32000, true);
+  return buf;
+}
+// synthetic house/pop track: intro (kick+hats) 16 bars, verse 16, chorus 16, verse 16, chorus 16, outro 16
+function synth({ bpm, first, drift = 0, bars = 96, tones = null }) {
+  const beatsTotal = bars * 4;
+  const times = [];
+  let t = first;
+  for (let k = 0; k < beatsTotal; k++) { times.push(t); const r = 1 + drift * Math.sin(2 * Math.PI * k / 96); t += 60 / bpm / r; }
+  const n = Math.ceil((t + 2) * SR), x = new Float32Array(n);
+  const chords = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]; // C Am F G
+  const chorusCh = [[53, 57, 60], [55, 59, 62], [60, 64, 67], [57, 60, 64]];
+  const sec = (bar) => bar < 16 ? 'intro' : bar < 32 ? 'verse' : bar < 48 ? 'chorus' : bar < 64 ? 'verse' : bar < 80 ? 'chorus' : 'outro';
+  let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  for (let k = 0; k < beatsTotal; k++) {
+    const bar = Math.floor(k / 4), s = sec(bar), t0 = times[k], bl = (times[k + 1] || t0 + 60 / bpm) - t0;
+    const i0 = Math.floor(t0 * SR);
+    // kick
+    for (let i = 0; i < 0.25 * SR; i++) { const tt = i / SR; const f = 50 + 100 * Math.exp(-tt * 30); x[i0 + i] += 0.8 * Math.sin(2 * Math.PI * f * tt) * Math.exp(-tt * 9); }
+    // off-beat hat
+    const ih = Math.floor((t0 + bl / 2) * SR);
+    for (let i = 0; i < 0.05 * SR; i++) x[ih + i] += 0.25 * rnd() * Math.exp(-i / SR * 70);
+    if (k % 4 === 0 && bar % 8 === 0) for (let i = 0; i < 1.0 * SR; i++) x[i0 + i] += 0.2 * rnd() * Math.exp(-i / SR * 3); // crash on phrase
+    if (s !== 'intro' && s !== 'outro') {
+      const ch = (s === 'chorus' ? chorusCh : chords)[bar % 4];
+      const amp = s === 'chorus' ? 0.12 : 0.06;
+      for (let i = 0; i < bl * SR; i++) {
+        const tt = (i0 + i) / SR; let v = 0;
+        for (const m of ch) { const f = 440 * 2 ** ((m - 69) / 12); v += Math.sin(2 * Math.PI * f * tt) + 0.3 * Math.sin(4 * Math.PI * f * tt); }
+        const bf = 440 * 2 ** ((ch[0] - 24 - 69) / 12);
+        v = v * amp + (s === 'chorus' ? 0.25 : 0.12) * Math.sin(2 * Math.PI * bf * tt);
+        x[i0 + i] += v * 0.6;
+      }
+    }
+  }
+  if (tones) for (let i = 0; i < x.length; i++) { const tt = i / SR; for (const [f, amp] of tones) x[i] += amp * Math.sin(2 * Math.PI * f * tt); }
+  return { x, firstBeat: times[0], times };
+}
+
+
+function mulberry(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// amplitude of a single frequency in x[i0..i1) (Goertzel-ish, via correlation)
+function ampAt(x, f, i0, i1) { let c = 0, s = 0; const w = 2 * Math.PI * f / SR; for (let i = i0; i < i1; i++) { c += x[i] * Math.cos(w * i); s += x[i] * Math.sin(w * i); } return 2 * Math.hypot(c, s) / Math.max(1, i1 - i0); }
+// the decks play a little faster or slower while beatmatched (and glide back afterwards), so each marker tone moves by up to a few percent:
+// take the strongest response within +-2 % of its nominal frequency
+function amp(x, f, t0, t1) { const i0 = Math.floor(t0 * SR), i1 = Math.min(x.length, Math.floor(t1 * SR)); let best = 0; for (let k = -4; k <= 4; k++) best = Math.max(best, ampAt(x, f * (1 + k * 0.005), i0, i1)); return best; }
+const db = (v) => 20 * Math.log10(v + 1e-9);
+
+try {
+  // ---- the roll
+  const r1 = [...Array(50)].map((_, i) => JSON.stringify(rollAuto(mulberry(i)))), r2 = [...Array(50)].map((_, i) => JSON.stringify(rollAuto(mulberry(i))));
+  check('rollAuto is deterministic for a seeded rnd', r1.join() === r2.join());
+  const rnd = mulberry(7), counts = {}, N = 4000;
+  let sane = true;
+  for (let i = 0; i < N; i++) { const r = rollAuto(rnd); counts[r.mode] = (counts[r.mode] || 0) + 1; const s = r.style; if (!(s.minSec >= 15 && s.minSec < s.playSec && s.playSec < s.maxSec && s.maxSec <= 110 && [4, 8, 16].includes(r.L) && s.blend === r.L)) sane = false; if ((r.mode.startsWith('mashup')) && r.L < 8) sane = false; }
+  check('rolled styles are sane (windows, L in 4/8/16, mashups >= 8 bars)', sane);
+  const tot = AUTO_MODES.reduce((a, [, w]) => a + w, 0);
+  check('every mode is rolled about as often as its weight', AUTO_MODES.every(([m, w]) => Math.abs(counts[m] / N - w / tot) < 0.03), counts);
+  check('Auto is a real style entry', !!STYLES.auto && STYLES.auto.auto === true && !!STYLES.auto.desc);
+
+  // ---- next song: any, weighted, pins win, deterministic with a seeded rnd
+  const mkA = (bpm, key) => ({ bpm, key: { pc: key, mode: 'major', conf: 1 }, energy: 0.6 });
+  const cur = mkA(124, 0);
+  const cands = [0, 1, 2, 3, 4, 5].map((i) => ({ item: { i }, a: mkA(100 + i * 15, i), index: i, pinned: false }));
+  const picks = new Set(); const rr = mulberry(3);
+  for (let i = 0; i < 300; i++) picks.add(chooseNext(cur, cands.map((c) => ({ ...c })), { style: 'auto', harmonic: true, smart: true, shuffle: true }, rr).item.i);
+  check('Auto can pick any candidate', picks.size === 6, [...picks]);
+  const pc = cands.map((c, i) => ({ ...c, pinned: i === 4, rank: i === 4 ? 0 : undefined }));
+  check('a pinned (requested) song still wins in Auto', chooseNext(cur, pc, { style: 'auto' }, mulberry(1)).item.i === 4);
+  check('Auto with nothing playing still picks', !!chooseNext(null, cands, { style: 'auto' }, mulberry(1)));
+
+  // ---- transitions rendered for real
+  const sa = synth({ bpm: 124, first: 0.3 }), sb = synth({ bpm: 126, first: 0.5 });
+  const A = await analyzeBytes(wav(sa.x)), B = await analyzeBytes(wav(sb.x));
+  const dec = (s) => new OfflineAudioContext(2, SR, SR).decodeAudioData(wav(s.x));
+  const bufA = await dec(sa), bufB = await dec(sb);
+  res.analysis = { A: [A.bpm, A.key.camelot, A.conf.beat], B: [B.bpm, B.key.camelot, B.conf.beat], note: 'the two synthetic songs get detected keys that differ, so B takes A\'s key: this test is about the EQ bands, not key detection' };
+  B.key = { ...A.key };
+  const baseStyle = { auto: true, label: 'Auto', playSec: 30, minSec: 22, maxSec: 40, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook' };
+
+  // record the automation events set on a gain param, and evaluate the param at any time
+  function trace(param, init) {
+    const ev = [];
+    const sv = param.setValueAtTime.bind(param), lr = param.linearRampToValueAtTime.bind(param), er = param.exponentialRampToValueAtTime.bind(param);
+    param.setValueAtTime = (v, t) => { ev.push({ k: 'set', v, t, n: ev.length }); return sv(v, t); };
+    param.linearRampToValueAtTime = (v, t) => { ev.push({ k: 'ramp', v, t, n: ev.length }); return lr(v, t); };
+    param.exponentialRampToValueAtTime = (v, t) => { ev.push({ k: 'ramp', v, t, n: ev.length }); return er(v, t); };
+    return (t) => {
+      const e = ev.slice().sort((x, y) => x.t - y.t || x.n - y.n);
+      let v = init, tp = -Infinity;
+      for (let i = 0; i < e.length; i++) {
+        if (e[i].t > t) { if (e[i].k === 'ramp' && tp > -Infinity) return v + (e[i].v - v) * (t - tp) / (e[i].t - tp); return v; }
+        v = e[i].v; tp = e[i].t;
+      }
+      return v;
+    };
+  }
+
+  async function render(mode, L) {
+    const total = 150;
+    const ctx = new OfflineAudioContext(2, SR * total, SR);
+    const eng = new Engine({ pickNext: () => null, loadBuffer: async () => null, onEvent: () => {} }, ctx);
+    eng.settings = { style: 'auto', harmonic: true, smart: true, fx: true };
+    const dA = eng.decks[0], dB = eng.decks[1];
+    dA.load({ title: 'A' }, A, bufA);
+    const startBar = Math.max(0, A.hookBar);
+    dA.play(0.05, barTime(A, startBar), 1); dA.fader.gain.value = 1;
+    eng.cur = { deck: dA, item: { title: 'A' }, a: A, startBar, auto: { mode, L, style: { ...baseStyle, blend: L } } };
+    eng.urgent = false;
+    dB.load({ title: 'B' }, B, bufB);
+    const g = { Alow: trace(dA.low.gain, 1), Amid: trace(dA.mid.gain, 1), Ahigh: trace(dA.high.gain, 1), Blow: trace(dB.low.gain, 1), Bmid: trace(dB.mid.gain, 1), Bhigh: trace(dB.high.gain, 1) };
+    const plan = eng.buildPlan(eng.cur, dB, { item: { title: 'B' }, a: B });
+    if (!plan) return { mode, error: 'no plan', why: eng.why };
+    if (plan.tFree > total - 2) return { mode, error: 'plan beyond render window' };
+    const buf = await ctx.startRendering();
+    return { mode, plan, g, x: buf.getChannelData(0) };
+  }
+  const near = (v, w, tol = 0.12) => Math.abs(v - w) <= tol;
+
+  for (const [mode, L] of [['mashupIn', 8], ['mashupOut', 8], ['mashupIn', 16], ['mashupOut', 16], ['blend', 8], ['drums', 4], ['long', 16], ['cut-echo', 8], ['cut-reverb', 8], ['cut-filter', 8]]) {
+    const r = await render(mode, L);
+    const key = mode + '/' + L;
+    if (r.error) { check(key + ' plans', false, r); continue; }
+    const p = r.plan, bar = (p.tSw - p.tS0) / Math.max(1, p.L), beat = bar / 4, g = r.g;
+    const info = { kind: p.kind, variant: p.variant, label: p.label, L: p.L, tS0: +p.tS0.toFixed(2), tSw: +p.tSw.toFixed(2), tEnd: +p.tEnd.toFixed(2) };
+    res.modes[key] = info;
+    if (p.kind === 'blend') {
+      // never two basslines or two lead vocals at once, at any of 400 moments from the start to the end of the transition
+      // (sampling starts just after tS0: the incoming deck is silent, fader 0, before its first event)
+      let worstLow = 0, worstMid = 0;
+      for (let i = 0; i <= 400; i++) { const t = p.tS0 + 0.05 + (p.tEnd - p.tS0 - 0.1) * i / 400; worstLow = Math.max(worstLow, Math.min(g.Alow(t), g.Blow(t))); worstMid = Math.max(worstMid, Math.min(g.Amid(t), g.Bmid(t))); }
+      check(key + ': never two basslines up together', worstLow < 0.6, +worstLow.toFixed(2));
+      check(key + ': never two lead vocal bands up together', worstMid < 0.6, +worstMid.toFixed(2));
+    }
+    if (mode.startsWith('mashup')) {
+      check(key + ' planned as a mashup of the right kind', p.kind === 'blend' && p.variant === mode && /Mashup/.test(p.label) && p.L === L, info);
+      const tHalf = p.tS0 + (p.L / 2) * bar;
+      const at = (name, t) => +g[name](t).toFixed(2);
+      const win = (t) => ({ Alow: at('Alow', t), Amid: at('Amid', t), Blow: at('Blow', t), Bmid: at('Bmid', t), Ahigh: at('Ahigh', t), Bhigh: at('Bhigh', t) });
+      const pre = win(tHalf - beat), mid = win((tHalf + 2 * beat + p.tSw - beat) / 2), post = win(p.tSw + 2 * beat);
+      info.pre = pre; info.mid = mid; info.post = post;
+      check(key + ': lead-in: the new song comes in on hats only (its bass and vocal band held down)', pre.Blow < 0.05 && pre.Bmid < 0.2 && pre.Alow > 0.95 && pre.Amid > 0.8, pre);
+      if (mode === 'mashupIn') {
+        check(key + ': mashup window: NEW vocal band over the CURRENT bass, drums and highs', mid.Bmid > 0.9 && mid.Amid < 0.1 && mid.Alow > 0.95 && mid.Blow < 0.05 && mid.Ahigh > 0.8, mid);
+        check(key + ': after the swap the NEW bass is in, the old bass out, new vocal stays', post.Blow > 0.95 && post.Alow < 0.05 && post.Bmid > 0.95 && post.Amid < 0.1, post);
+      } else {
+        check(key + ': mashup window: CURRENT vocal band over the NEW bass, drums and highs', mid.Amid > 0.9 && mid.Bmid < 0.2 && mid.Blow > 0.95 && mid.Alow < 0.05 && mid.Bhigh > 0.8, mid);
+        check(key + ': after the swap the NEW vocal is in and the old one is out', post.Bmid > 0.95 && post.Amid < 0.1 && post.Blow > 0.95 && post.Alow < 0.05, post);
+      }
+    } else if (mode === 'blend' || mode === 'long' || mode === 'drums') {
+      check(key + ' planned as a normal blend', p.kind === 'blend' && (mode === 'drums' ? p.variant === 'drums' : p.variant === (p.L >= 16 ? 'long' : 'blend')) && !/Mashup/.test(p.label), info);
+      if (mode !== 'drums') { // the regular blend must be exactly the old behaviour: bass and vocals swap together on the downbeat
+        const pre = [g.Alow(p.tSw - 3 * beat), g.Blow(p.tSw - 3 * beat), g.Bmid(p.tSw - 3 * beat)], post = [g.Alow(p.tSw + 2 * beat), g.Blow(p.tSw + 2 * beat), g.Bmid(p.tSw + 2 * beat), g.Amid(p.tSw + 2 * beat)];
+        check(key + ': regular blend swaps bass and vocals together on the downbeat', pre[0] > 0.95 && pre[1] < 0.05 && pre[2] < 0.2 && post[0] < 0.05 && post[1] > 0.95 && post[2] > 0.95 && post[3] < 0.1, { pre, post });
+      }
+    } else {
+      check(key + ' planned as a cut with the asked-for effect', p.kind === 'cut' && p.variant === mode.slice(4), info);
+    }
+    let peak = 0; for (let i = 0; i < r.x.length; i += 7) peak = Math.max(peak, Math.abs(r.x[i]));
+    check(key + ' stays under the limiter ceiling', peak < 1.0, +peak.toFixed(3));
+  }
+  // Auto must still fall back when a mashup is not possible (unrelated keys)
+  const far = { ...B, key: { ...B.key, pc: (B.key.pc + 6) % 12 } };
+  const ctx2 = new OfflineAudioContext(2, SR * 10, SR), eng2 = new Engine({ pickNext: () => null, loadBuffer: async () => null, onEvent: () => {} }, ctx2);
+  eng2.settings = { style: 'auto', harmonic: true, smart: true, fx: true };
+  eng2.decks[0].load({ title: 'A' }, A, bufA); eng2.decks[0].play(0.05, barTime(A, A.hookBar), 1);
+  eng2.cur = { deck: eng2.decks[0], item: { title: 'A' }, a: A, startBar: A.hookBar, auto: { mode: 'mashupIn', L: 8, style: { ...baseStyle } } };
+  eng2.decks[1].load({ title: 'B' }, far, bufB);
+  const pf = eng2.buildPlan(eng2.cur, eng2.decks[1], { item: { title: 'B' }, a: far });
+  check('clashing keys: no mashup, falls back to a drum-only blend or a cut', !!pf && !/Mashup/.test(pf.label), pf && pf.label);
+} catch (e) { res.errors.push('test: ' + (e.stack || e)); }
+res.summary = `${res.checks.length - res.failed}/${res.checks.length} passed, ${res.errors.length} errors`;
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+out.textContent = JSON.stringify(res, null, 1) + '\nDONE';
+</script></body></html>

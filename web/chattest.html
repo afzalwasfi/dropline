@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>chat + request test</title><script src="vendor/peerjs.min.js"></script></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+// Listen Together chat + song requests: pure rules (chat.js) and a real host with three PeerJS listeners.
+import { PartyHost, PartyListener } from './party.js';
+import { cleanName, cleanText, uniqueName, RateLimiter, checkRequest } from './chat.js';
+const out = document.getElementById('out');
+const res = { checks: [], errors: [], failed: 0 };
+const check = (name, ok, extra) => { res.checks.push(`${ok ? 'PASS' : 'FAIL'} ${name}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); if (!ok) res.failed++; out.textContent = JSON.stringify(res, null, 1); };
+window.addEventListener('error', (e) => res.errors.push(e.message));
+window.addEventListener('unhandledrejection', (e) => res.errors.push(String(e.reason && (e.reason.stack || e.reason))));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (f()) return true; await sleep(100); } return false; };
+
+try {
+  // ---- pure rules
+  check('cleanName strips tags/control chars', cleanName('  <b>Al\u0000ice</b>\n ') === 'bAl ice/b', cleanName('  <b>Al\u0000ice</b>\n '));
+  check('cleanName caps at 20', cleanName('x'.repeat(50)).length === 20);
+  check('cleanName strips bidi overrides', cleanName('a\u202eb') === 'a b');
+  check('uniqueName de-duplicates (case-insensitive, host included)', uniqueName('host', ['Host']) === 'host 2' && uniqueName('Ann', ['ann', 'Ann 2']) === 'Ann 3');
+  check('uniqueName keeps 20 char cap', uniqueName('y'.repeat(20), ['y'.repeat(20)]).length <= 20);
+  check('cleanText caps at 300', cleanText('z'.repeat(999)).length === 300);
+  const rl = new RateLimiter(700, 3);
+  const got = [0, 1, 2, 3, 4, 5].map((i) => rl.take(1000 + i)).filter(Boolean).length;
+  check('rate limiter: burst of 3 then blocked', got === 3, got);
+  check('rate limiter: refills', rl.take(1000 + 2000) === true);
+  for (const bad of ['https://youtube.com/watch?v=abc', 'www.youtube.com/x', 'youtu.be/abc', 'ftp://x/y', 'x', ' ', 'my song list=PL123', 'file:///c:/x']) check('request refused: ' + bad, !checkRequest(bad).ok, checkRequest(bad));
+  for (const good of ['Daft Punk One More Time', 'Kesha - Tik Tok', 'ac/dc thunderstruck']) check('request accepted: ' + good, checkRequest(good).ok);
+  check('request too long refused', !checkRequest('a'.repeat(200)).ok);
+
+  // ---- live party
+  const ctx = new AudioContext(); await ctx.resume();
+  const dest = ctx.createMediaStreamDestination(); const o = ctx.createOscillator(); o.connect(dest); o.start();
+  const requests = [], hostLines = [];
+  let pending = 0;
+  const host = new PartyHost(dest.stream, () => {}, {
+    hostName: 'DJ Host', allowRequests: true,
+    onChat: (m) => hostLines.push(m),
+    onRequest: async (q, from) => { requests.push({ q, from }); pending++; return { ok: true, msg: 'queued ' + q, title: 'T:' + q }; },
+    pendingRequests: () => pending,
+  });
+  const code = await host.start();
+  const mk = (name) => {
+    const L = { name, lines: [], hist: null, welcome: null, acks: [], meta: null };
+    L.p = new PartyListener(code, { name, onChat: (m) => L.lines.push(m), onHistory: (m) => { L.hist = m; }, onWelcome: (n) => { L.welcome = n; }, onAck: (a) => L.acks.push(a), onMeta: (m) => { if (!m.countOnly) L.meta = m; }, onStream: () => {} });
+    return L;
+  };
+  const A = mk('Ann'), B = mk('Ann'), C = mk('<img src=x onerror=alert(1)>');
+  host.setMeta({ title: 'Song' });
+  await A.p.start(); await sleep(1200); await B.p.start(); await C.p.start();
+  check('all three welcomed', await until(() => A.welcome && B.welcome && C.welcome), [A.welcome, B.welcome, C.welcome]);
+  check('first Ann keeps her name', A.welcome === 'Ann', A.welcome);
+  check('second Ann gets "Ann 2"', B.welcome === 'Ann 2', B.welcome);
+  check('hostile name has no < > and fits', !/[<>]/.test(C.welcome) && C.welcome.length <= 20, C.welcome);
+  check('host advertises chat/requests/hostName', !!(A.meta && A.meta.chat === true && A.meta.requests === true && A.meta.hostName === 'DJ Host'), A.meta);
+  check('history delivered after hello', Array.isArray(A.hist), A.hist);
+
+  A.p.sendChat('hello everyone');
+  check('chat reaches other listener', await until(() => B.lines.some((m) => m.text === 'hello everyone' && m.name === 'Ann')));
+  check('chat reaches host', hostLines.some((m) => m.text === 'hello everyone'));
+  check('sender sees own message too', A.lines.some((m) => m.text === 'hello everyone'));
+  host.hostSay('welcome!');
+  check('host chat tagged host', await until(() => A.lines.some((m) => m.host && m.text === 'welcome!' && m.name === 'DJ Host')));
+  check('join notices are system lines', hostLines.some((m) => m.sys && /joined/.test(m.text)));
+
+  // flood: 12 messages at once, burst 3 allowed
+  for (let i = 0; i < 12; i++) B.p.sendChat('spam ' + i);
+  await sleep(1500);
+  const spam = hostLines.filter((m) => /^spam/.test(m.text)).length;
+  check('flood is rate-limited', spam >= 1 && spam <= 5, spam);
+  // a spoofed "host" or oversized text
+  A.p.hostConn.send({ type: 'chat', text: 'x'.repeat(5000), name: 'DJ Host', host: true });
+  await sleep(1000);
+  const big = hostLines.find((m) => /^x+$/.test(m.text));
+  check('oversize text truncated, sender name enforced', !!big && big.text.length === 300 && big.name === 'Ann' && !big.host, big && { len: big.text.length, name: big.name, host: big.host });
+  // rename to the host's name must be de-duplicated
+  A.p.rename('dj host'); check('rename to host name gets a suffix', await until(() => A.welcome && A.welcome !== 'Ann'), A.welcome);
+  check('renamed name is not the host name', A.welcome.toLowerCase() !== 'dj host', A.welcome);
+
+  // requests
+  A.p.sendRequest('Daft Punk One More Time');
+  check('valid request reaches host.onRequest', await until(() => requests.length === 1), requests);
+  check('requester gets ack ok', await until(() => A.acks.some((a) => a.ok && /queued/.test(a.msg))), A.acks);
+  check('request announced in chat', await until(() => B.lines.some((m) => m.sys && /requested/.test(m.text))));
+  B.p.sendRequest('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  check('link request refused, never reaches host', await until(() => B.acks.some((a) => !a.ok && /link/.test(a.msg))) && requests.length === 1, B.acks);
+  A.p.sendRequest('Another Song Please');
+  check('second request within 8 s is rate-limited', await until(() => A.acks.some((a) => !a.ok && /Slow down/.test(a.msg))) && requests.length === 1, A.acks);
+  host.setAllowRequests(false);
+  check('turning requests off updates meta', await until(() => A.meta && A.meta.requests === false));
+  C.p.sendRequest('Some Song'); check('requests off => refused', await until(() => C.acks.some((a) => !a.ok && /off/.test(a.msg))) && requests.length === 1, C.acks);
+  host.setAllowRequests(true);
+  pending = 0;
+  C.p.close(); check('leave is announced', await until(() => hostLines.some((m) => m.sys && /left/.test(m.text))));
+  host.stop();
+} catch (e) { res.errors.push('test: ' + (e.stack || e)); }
+res.summary = `${res.checks.length - res.failed}/${res.checks.length} passed, ${res.errors.length} errors`;
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) });
+out.textContent = JSON.stringify(res, null, 1) + '\nDONE';
+</script></body></html>

@@ -87,6 +87,10 @@ class ControllerEndToEndTest {
     private class FakeParty : PartyApi {
         override val state: StateFlow<PartyUi> = MutableStateFlow(PartyUi(hosting = true, code = "ABC123", listeners = 1))
         val metas = CopyOnWriteArrayList<PartyMeta>()
+        @Volatile var handler: com.dropline.autodj.state.RequestHandler? = null
+        val names = CopyOnWriteArrayList<String>()
+        override fun setRequestHandler(handler: com.dropline.autodj.state.RequestHandler?) { this.handler = handler }
+        override fun setUserName(name: String) { names += name }
         override fun startHost() {}
         override fun stopHost() {}
         override fun join(code: String) {}
@@ -288,5 +292,36 @@ class ControllerEndToEndTest {
             assertEquals(5, s.queue.size)
             assertTrue(s.log.any { it.text == "Restored 5 tracks from last session" })
         } finally { c2.release() }
+    }
+
+    // ------------------------------------------------------------ Listen Together song requests
+    @Test fun listenerRequestBecomesTheQueuedNextSong() {
+        c.startParty()
+        waitFor(what = "request handler") { party.handler != null }
+        assertTrue("a Guest-NNNN name is passed to the party", party.names.single().matches(Regex("Guest-\\d{4}")))
+        val replies = java.util.concurrent.LinkedBlockingQueue<com.dropline.autodj.state.RequestResult>()
+        party.handler!!.onRequest("Sam", "song zero") { replies.add(it) }
+        val r = replies.poll(5, java.util.concurrent.TimeUnit.SECONDS) ?: throw AssertionError("no answer to the request")
+        assertTrue(r.message, r.ok)
+        assertEquals("Song 0", r.title)                               // search result, tidied like every title
+        c.withModel { m ->
+            val it = m.items.single()
+            assertTrue(it.requested && it.pinned); assertEquals("Sam", it.requestedBy); assertEquals(ids[0], it.ytId)
+        }
+        waitFor(what = "request downloaded + analysed") { state().queue.single().status.let { it == ItemStatus.READY || it == ItemStatus.NEXT || it == ItemStatus.PLAYING } }
+        // asking for the same song again does not add it twice
+        party.handler!!.onRequest("Kim", "song zero") { replies.add(it) }
+        assertTrue(replies.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!.ok)
+        assertEquals(1, c.withModel { it.items.size })
+    }
+
+    @Test fun failedSearchIsAnsweredNotQueued() {
+        c.startParty()
+        waitFor(what = "request handler") { party.handler != null }
+        val replies = java.util.concurrent.LinkedBlockingQueue<com.dropline.autodj.state.RequestResult>()
+        party.handler!!.onRequest("Sam", "missing") { replies.add(it) }
+        val r = replies.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!
+        assertTrue(!r.ok && r.message.isNotBlank())
+        assertEquals(0, c.withModel { it.items.size })
     }
 }

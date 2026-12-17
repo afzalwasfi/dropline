@@ -170,6 +170,10 @@ fun DropLineRoot(
                 onStop = controller::stopParty,
                 onJoin = controller::joinParty,
                 onLeave = controller::leaveParty,
+                onChat = controller::sendChat,
+                onRequest = controller::sendRequest,
+                onName = controller::setUserName,
+                onAllowRequests = controller::setAllowRequests,
             )
         }
     }

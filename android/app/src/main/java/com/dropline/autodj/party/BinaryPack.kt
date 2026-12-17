@@ -20,6 +20,8 @@ object BinaryPack {
 
     class Failure(msg: String) : RuntimeException("BinaryPackFailure: $msg")
 
+    private const val MAX_DEPTH = 32
+
     fun pack(value: Any?): ByteArray = Packer().also { it.pack(value) }.bytes()
 
     fun unpack(data: ByteArray): Any? = Unpacker(data).unpack()
@@ -127,8 +129,15 @@ object BinaryPack {
     // ------------------------------------------------------------------ unpack
     private class Unpacker(private val d: ByteArray) {
         private var i = 0
+        private var depth = 0
 
+        /** Arrays / maps nested deeper than this are rejected (a hostile peer must not blow the stack). */
         fun unpack(): Any? {
+            if (++depth > MAX_DEPTH) throw Failure("nesting too deep")
+            try { return unpackValue() } finally { depth-- }
+        }
+
+        private fun unpackValue(): Any? {
             val t = u8()
             if (t < 0x80) return t.toLong()
             if ((t xor 0xe0) < 0x20) return ((t xor 0xe0) - 0x20).toLong()
@@ -167,7 +176,7 @@ object BinaryPack {
             }
         }
 
-        private fun need(n: Int) { if (n < 0 || i + n > d.size) throw Failure("read index out of range $i $n ${d.size}") }
+        private fun need(n: Int) { if (n < 0 || n > d.size - i) throw Failure("read index out of range $i $n ${d.size}") }
         private fun u8(): Int { need(1); return d[i++].toInt() and 0xff }
         private fun u16(): Int { need(2); val v = ((d[i].toInt() and 0xff) shl 8) or (d[i + 1].toInt() and 0xff); i += 2; return v }
         private fun u32(): Long { need(4); var v = 0L; repeat(4) { v = (v shl 8) or (d[i++].toLong() and 0xff) }; return v }
@@ -175,8 +184,10 @@ object BinaryPack {
         private fun len32(): Int { val v = u32(); if (v > Int.MAX_VALUE) throw Failure("length too big"); return v.toInt() }
         private fun raw(n: Int): ByteArray { need(n); val r = d.copyOfRange(i, i + n); i += n; return r }
         private fun str(n: Int): String { need(n); val s = d.decodeToString(i, i + n); i += n; return s }
-        private fun array(n: Int): List<Any?> = ArrayList<Any?>(n).also { l -> repeat(n) { l.add(unpack()) } }
-        private fun map(n: Int): Map<String, Any?> = LinkedHashMap<String, Any?>(n * 2).also { m ->
+        // n comes from the wire: every element needs at least one byte, so never reserve more than what is left
+        private fun cap(n: Int) = minOf(n, d.size - i).coerceAtLeast(0)
+        private fun array(n: Int): List<Any?> = ArrayList<Any?>(cap(n)).also { l -> repeat(n) { l.add(unpack()) } }
+        private fun map(n: Int): Map<String, Any?> = LinkedHashMap<String, Any?>(cap(n) * 2).also { m ->
             repeat(n) { val k = unpack(); m[k?.toString() ?: "null"] = unpack() }
         }
     }

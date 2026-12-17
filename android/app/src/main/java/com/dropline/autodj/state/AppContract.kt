@@ -66,7 +66,36 @@ data class PartyUi(
     val status: String? = null,
     val error: String? = null,
     val meta: PartyMeta? = null,      // what the host is playing (while joined as a listener)
+    // ---- chat + song requests (docs/listen-together-chat.md) ----
+    val chat: List<ChatLine> = emptyList(),   // newest last, capped (PartyChat.KEEP)
+    val chatAvailable: Boolean = false,       // hosting: always; joined: the host said `chat:true`
+    val requestsAvailable: Boolean = false,   // hosting: "Allow song requests" is on; joined: the host said `requests:true`
+    val userName: String = "",                // my name as the host accepted it (hosting: my host name); "" = not known yet
+    val hostName: String? = null,             // the host's name (while joined)
+    val requestStatus: String? = null,        // answer to my last song request (`reqack`), or why it was not sent
+    val requestOk: Boolean = true,
 )
+
+/** One line of the Listen Together chat. [host] = written by the host, [system] = join / leave / request notice. */
+data class ChatLine(
+    val id: String,
+    val name: String,
+    val text: String,
+    val timeMs: Long,
+    val host: Boolean = false,
+    val system: Boolean = false,
+)
+
+/** Outcome of a song request the host app handled. [title] is the song that was queued (when [ok]). */
+data class RequestResult(val ok: Boolean, val message: String, val title: String? = null)
+
+/**
+ * Host side of song requests: Listen Together has already validated and rate-limited [query] (a plain song name).
+ * Resolve it, queue it as the next song and call [reply] exactly once (from any thread).
+ */
+fun interface RequestHandler {
+    fun onRequest(from: String, query: String, reply: (RequestResult) -> Unit)
+}
 
 interface DropLineController {
     val state: StateFlow<AppState>
@@ -99,6 +128,15 @@ interface DropLineController {
     fun stopParty()
     fun joinParty(code: String)
     fun leaveParty()
+
+    // Listen Together chat + song requests (no-ops by default so older fakes keep compiling)
+    fun sendChat(text: String) {}
+    /** Listener: ask the host for a song by NAME (never a link). Host: ignored. */
+    fun sendRequest(query: String) {}
+    /** My display name (persisted); also sent to the host / used as the host's own name. */
+    fun setUserName(name: String) {}
+    /** Host: accept song requests from listeners (on by default each session). */
+    fun setAllowRequests(allow: Boolean) {}
 }
 
 /** Now-playing info sent to Listen Together listeners (same fields the web host sends). */
@@ -124,6 +162,14 @@ interface PartyApi {
     fun join(code: String)
     fun leave()
     fun setMeta(meta: PartyMeta)
+    fun sendChat(text: String) {}
+    fun sendRequest(query: String) {}
+    fun setUserName(name: String) {}
+    fun setAllowRequests(allow: Boolean) {}
+    /** Host: who handles validated song requests (the controller). */
+    fun setRequestHandler(handler: RequestHandler?) {}
+    /** Host: a system line in the chat (e.g. "x requested …"). */
+    fun postSystemChat(text: String) {}
     /** Volume of the stream heard while joined as a listener, 0..1. */
     fun setListenVolume(v: Float) {}
     fun release()

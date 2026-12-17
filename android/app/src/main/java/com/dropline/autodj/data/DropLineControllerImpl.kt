@@ -4,7 +4,10 @@ import com.dropline.autodj.state.AppState
 import com.dropline.autodj.state.DropLineController
 import com.dropline.autodj.state.ItemStatus
 import com.dropline.autodj.state.PartyApi
+import com.dropline.autodj.party.PartyChat
 import com.dropline.autodj.state.PartyUi
+import com.dropline.autodj.state.RequestHandler
+import com.dropline.autodj.state.RequestResult
 import com.dropline.autodj.youtube.YouTubeException
 import com.dropline.core.engine.EngineEvent
 import com.dropline.core.engine.EngineHooks
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.random.Random
 
@@ -72,6 +76,11 @@ class DropLineControllerImpl(
     /** Joined someone else's Listen Together session (local mix paused, WebRTC audio playing). */
     fun isListening(): Boolean = party?.state?.value?.joining == true
 
+    /** My Listen Together name (persisted); a stable Guest-NNNN until the user picks one. */
+    @Volatile private var userName: String = runCatching { store.loadUserName() }.getOrNull()?.let(PartyChat::cleanName)?.takeIf { it.isNotEmpty() }
+        ?: PartyChat.guestName(random).also { g -> runCatching { store.saveUserName(g) } }
+    @Volatile private var allowRequests = true
+
     private val _state = MutableStateFlow(AppState())
     override val state: StateFlow<AppState> = _state.asStateFlow()
     private val dirty = Channel<Unit>(Channel.CONFLATED)
@@ -112,7 +121,7 @@ class DropLineControllerImpl(
     fun publishNow() {
         val e = engine
         val snap = try { e?.snapshot() } catch (t: Throwable) { null }
-        val partyUi = party?.state?.value ?: PartyUi()
+        val partyUi = (party?.state?.value ?: PartyUi()).let { if (it.userName.isBlank()) it.copy(userName = userName) else it }
         val s = settings
         val st = synchronized(lock) {
             val curUid = snap?.current?.track?.uid
@@ -234,6 +243,7 @@ class DropLineControllerImpl(
             }
             perf("prepared “${it.title.take(40)}” in ${(System.nanoTime() - t0) / 1_000_000} ms (${"%.1f".format(Locale.US, a.bpm)} BPM ${a.key.camelot})")
             synchronized(lock) { model.ready(it, a) }
+            if (it.requested) replanForRequest(it.uid)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -245,6 +255,14 @@ class DropLineControllerImpl(
             requestPublish()
             pump()
         }
+    }
+
+    /** A requested song finished loading: if the mix already planned doesn't go into it (or an earlier request), plan again. */
+    private fun replanForRequest(uid: Long) {
+        val e = engine ?: return
+        val p = e.snapshot().plan?.takeIf { !it.swapped } ?: return
+        val again = synchronized(lock) { model.requestShouldReplan(uid, p.incoming.track.uid) }
+        if (again) e.replan()   // too late (mix already started) is fine: the request is simply the song after that
     }
 
     // ================================================================ engine hooks
@@ -525,6 +543,9 @@ class DropLineControllerImpl(
             party?.let { return it }
             val p = partyFactory.create({ engine }, scope)
             party = p
+            p.setUserName(userName)
+            p.setAllowRequests(allowRequests)
+            p.setRequestHandler(requestHandler)
             scope.launch {
                 p.state.collect { ui ->
                     if (ui.hosting && ui.code != null && ui.code != lastPartyCode) {
@@ -561,6 +582,54 @@ class DropLineControllerImpl(
     }
 
     override fun leaveParty() { party?.leave() }
+
+    // ---- chat + song requests
+    override fun setUserName(name: String) {
+        val n = PartyChat.cleanName(name).ifEmpty { return }
+        userName = n
+        scope.launch(ioDispatcher) { runCatching { store.saveUserName(n) } }
+        party?.setUserName(n)
+        requestPublish()
+    }
+
+    override fun sendChat(text: String) { party?.sendChat(text) }
+    override fun sendRequest(query: String) { party?.sendRequest(query) }
+    override fun setAllowRequests(allow: Boolean) {
+        allowRequests = allow
+        party?.setAllowRequests(allow)
+        requestPublish()
+    }
+
+    /** Host side of a listener's song request: search by name, queue it as the next song, say so. */
+    private val requestHandler = RequestHandler { from, query, reply ->
+        scope.launch {
+            val result = try { withTimeoutOrNull(REQUEST_TIMEOUT_MS) { handleRequest(from, query) } ?: RequestResult(false, "That took too long — try again.") }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { RequestResult(false, "Couldn't look that up: ${friendly(e).take(80)}") }
+            reply(result)
+        }
+    }
+
+    private suspend fun handleRequest(from: String, query: String): RequestResult {
+        val full = RequestResult(false, "The request list is full — try again in a bit.")
+        if (synchronized(lock) { model.pendingRequests() } >= PartyChat.MAX_PENDING) return full    // cheap early exit, before searching
+        // query is a plain song name (Listen Together refused links); the YouTube helper turns plain text into a one-result search
+        val found = source.resolve(query).firstOrNull() ?: return RequestResult(false, "Couldn't find “${query.take(40)}” on YouTube.")
+        val item = synchronized(lock) {
+            // the check that counts: the same lock as the add, so concurrent requests can't all slip past the cap while resolving
+            if (model.pendingRequests() >= PartyChat.MAX_PENDING) return full
+            val it = model.addRequested(found, from)
+            if (it != null) model.log("👥 $from requested “${cleanTitle(it.title)}”")
+            it
+        } ?: return RequestResult(false, "“${cleanTitle(found.title).take(60)}” is playing right now.")
+        pump()
+        saveQueueSoon()
+        requestPublish()
+        // already analysed (cached / earlier song): plan it in at once; else process() does it when the download ends
+        if (item.status == ItemStatus.READY || item.status == ItemStatus.NEXT) replanForRequest(item.uid)
+        val shown = cleanTitle(item.title)
+        return RequestResult(true, "Queued “${shown.take(60)}” — it plays next.", shown)
+    }
 
     private fun pushPartyMeta() {
         val p = party ?: return
@@ -606,6 +675,8 @@ class DropLineControllerImpl(
     fun <T> withModel(block: (QueueModel) -> T): T = synchronized(lock) { block(model) }
 
     companion object {
+        /** A listener's song request (search + queue) gets this long before it is answered with a failure. */
+        private const val REQUEST_TIMEOUT_MS = 30_000L
         private val URL_RE = Regex("https?://\\S+")
         private val AUDIO_RE = Regex("\\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|webm|aif|aiff|wma|mp4|3gp|amr|mka)$", RegexOption.IGNORE_CASE)
 

@@ -373,7 +373,7 @@ internal class RtcPeer(
                     val bytes = ByteArray(buffer.data.remaining()); buffer.data.get(bytes) // only valid during the callback
                     exec.execute {
                         if (closed) return@execute
-                        val msg = try { decoder.decode(bytes) } catch (e: Exception) { Log.w(TAG, "bad data message: ${e.message}"); return@execute }
+                        val msg = try { decoder.decode(bytes) } catch (e: Throwable) { Log.w(TAG, "bad data message: ${e.message}"); return@execute }  // Throwable: a hostile length must not take the app down (OOM)
                         when (msg) {
                             null -> {} // incomplete chunk
                             DataCodec.CloseRequest -> close()

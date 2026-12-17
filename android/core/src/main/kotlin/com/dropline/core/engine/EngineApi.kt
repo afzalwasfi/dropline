@@ -15,7 +15,8 @@ enum class Style(val id: String, val label: String, val desc: String) {
     HOOKS("hooks", "Hook Party", "Drops straight into every hook · 40–50 s per song"),
     ENERGY("energy", "Full Energy", "Peak-time, non-stop: only the hottest parts · 30–40 s per song"),
     CLUB("club", "Club Mix", "Long, silky 16-bar blends · ~2.5 min per song"),
-    FULL("full", "Full Songs", "Whole songs, each outro blended into the next intro");
+    FULL("full", "Full Songs", "Whole songs, each outro blended into the next intro"),
+    AUTO("auto", "Auto", "The DJ decides: random blends, drops and vocal-over-music mashups");
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: HOOKS }
 }
 
