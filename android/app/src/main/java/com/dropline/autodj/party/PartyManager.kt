@@ -2,9 +2,11 @@ package com.dropline.autodj.party
 
 import android.content.Context
 import android.util.Log
+import com.dropline.autodj.state.ChatLine
 import com.dropline.autodj.state.PartyApi
 import com.dropline.autodj.state.PartyMeta
 import com.dropline.autodj.state.PartyUi
+import com.dropline.autodj.state.RequestHandler
 import com.dropline.core.engine.MixEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,8 +60,42 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
     private var listenVolume = 1f
     @Volatile private var released = false
 
+    // chat + song requests (docs/listen-together-chat.md). Party thread only.
+    private var wishedName = ""                              // the name I asked for (persisted by the controller)
+    private var myName = ""                                  // listener: my name as the host accepted it
+    private var chatLines: List<ChatLine> = emptyList()      // listener: received lines; host: the room's history
+    private var chatOn = false                               // listener: the host said `chat:true`
+    private var reqOn = false                                // listener: the host said `requests:true`
+    private var remoteHostName: String? = null
+    private var reqStatus: String? = null
+    private var reqOk = true
+    private var allowRequests = true                         // host: "Allow song requests"
+    private var requestHandler: RequestHandler? = null       // host: the controller
+    private val seenChat = HashSet<String>()                 // listener: ids already shown (history replays, re-hello)
+    private var chatLimit = PartyChat.RateLimiter(PartyChat.CHAT_GAP_MS, PartyChat.CHAT_BURST)
+    private var requestLimit = PartyChat.RateLimiter(PartyChat.REQUEST_GAP_MS, 1)
+
+    private fun resetChat() {
+        chatLines = emptyList(); chatOn = false; reqOn = false; remoteHostName = null
+        reqStatus = null; reqOk = true; seenChat.clear(); myName = ""
+        chatLimit = PartyChat.RateLimiter(PartyChat.CHAT_GAP_MS, PartyChat.CHAT_BURST)
+        requestLimit = PartyChat.RateLimiter(PartyChat.REQUEST_GAP_MS, 1)
+    }
+
     private fun post(block: () -> Unit) { if (!released) exec.execute { try { block() } catch (e: Exception) { Log.e(TAG, "party", e) } } }
-    private fun set(ui: PartyUi) { _state.value = ui.copy(meta = if (ui.joining) _meta.value else null) }
+    private fun set(ui: PartyUi) {
+        val active = ui.hosting || ui.joining
+        _state.value = ui.copy(
+            meta = if (ui.joining) _meta.value else null,
+            userName = if (ui.joining) myName.ifEmpty { wishedName } else host?.room?.hostName?.takeIf { wishedName.isNotBlank() } ?: wishedName,
+            chat = if (active) chatLines else emptyList(),
+            chatAvailable = active && (ui.hosting || chatOn),
+            requestsAvailable = if (ui.hosting) allowRequests && requestHandler != null else ui.joining && chatOn && reqOn,
+            hostName = if (ui.joining) remoteHostName else null,
+            requestStatus = if (ui.joining) reqStatus else null,
+            requestOk = reqOk,
+        )
+    }
     /** Run [block] on the party thread after [ms] without relying on the coroutine scope (teardown must survive its cancellation). */
     private fun later(ms: Long, block: () -> Unit) { SCHED.schedule({ exec.execute { try { block() } catch (e: Exception) { Log.e(TAG, "party", e) } } }, ms, TimeUnit.MILLISECONDS) }
 
@@ -67,11 +103,13 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
     override fun startHost() = post {
         if (host != null) return@post
         listener?.stop(); listener = null
+        resetChat()
         val s = HostSession(); host = s; s.start()
     }
 
     override fun stopHost() = post {
         host?.stop(); host = null
+        resetChat()
         if (listener == null) set(PartyUi())
     }
 
@@ -81,12 +119,14 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         host?.stop(); host = null
         listener?.stop()
         _meta.value = null
+        resetChat()
         val s = ListenerSession(c); listener = s; s.start()
     }
 
     override fun leave() = post {
         listener?.stop(); listener = null
         _meta.value = null
+        resetChat()
         if (host == null) set(PartyUi())
     }
 
@@ -94,6 +134,49 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         lastMeta = meta
         host?.pushMeta()
     }
+
+    // ---------------------------------------------------------------- chat + requests (PartyApi)
+    override fun setUserName(name: String) = post {
+        val n = PartyChat.cleanName(name)
+        if (n.isEmpty()) return@post
+        wishedName = n
+        host?.let { it.room.renameHost(n); it.pushMeta(); it.publish() }   // renameHost keeps it different from every listener's name
+        listener?.rename(n)
+        if (host == null && listener == null) set(_state.value)             // no session: just refresh the name the UI shows
+    }
+
+    override fun sendChat(text: String) = post {
+        val t = PartyChat.cleanText(text)
+        if (t.isEmpty()) return@post
+        val h = host
+        if (h != null) { h.room.hostSay(t); return@post }
+        val l = listener ?: return@post
+        if (chatOn && chatLimit.tryAcquire(System.currentTimeMillis())) l.send(PartyMessages.chat(t))
+    }
+
+    override fun sendRequest(query: String) = post {
+        if (listener == null) return@post
+        val check = PartyChat.checkQuery(query)
+        val q = check.query
+        if (q == null) { reqOk = false; reqStatus = check.error; listener?.refresh(); return@post }
+        if (!reqOn) { reqOk = false; reqStatus = "The host isn't taking song requests right now."; listener?.refresh(); return@post }
+        if (!requestLimit.tryAcquire(System.currentTimeMillis())) { reqOk = false; reqStatus = "Slow down — one request every 8 seconds."; listener?.refresh(); return@post }
+        reqOk = true; reqStatus = "Sending…"
+        listener?.send(PartyMessages.request(q))
+        listener?.refresh()
+    }
+
+    override fun setAllowRequests(allow: Boolean) = post {
+        allowRequests = allow
+        host?.let { it.room.allowRequests = allow; it.pushMeta(); it.publish() }
+    }
+
+    override fun setRequestHandler(handler: RequestHandler?) = post {
+        requestHandler = handler
+        host?.installHandler()
+    }
+
+    override fun postSystemChat(text: String) = post { host?.room?.system(text) }
 
     override fun release() {
         post {
@@ -108,10 +191,11 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
     override fun setListenVolume(v: Float) = post { listenVolume = v.coerceIn(0f, 1f); listener?.applyVolume() }
 
     // ---------------------------------------------------------------- host
-    private inner class HostSession : RelayTree.Out, RtcPeer.Events {
+    private inner class HostSession : RelayTree.Out, HostChatRoom.Out, RtcPeer.Events {
         private val ring = PcmRing(192_000)                 // ~4 s at 48 kHz (latency is trimmed by the feeder)
         private val feeder = PcmFeeder(ring)
         private val tree = RelayTree(this)
+        val room = HostChatRoom(this)
         private var audio: PartyAudio? = null
         private var peer: RtcPeer? = null
         private val dataConns = HashMap<String, RtcPeer.DataConn>()
@@ -122,7 +206,18 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         private var closed = false
         private var serverDown = false
 
+        /** Wrap the controller's handler so its (any-thread) reply lands back on the party thread. */
+        fun installHandler() {
+            val h = requestHandler
+            room.requestHandler = if (h == null) null else RequestHandler { from, q, reply ->
+                h.onRequest(from, q) { r -> post { reply(r) } }
+            }
+        }
+
         fun start() {
+            room.hostName = wishedName.ifBlank { "Host" }
+            room.allowRequests = allowRequests
+            installHandler()
             set(PartyUi(hosting = true, status = "Starting…"))
             job = scope.launch {
                 try {
@@ -164,8 +259,9 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
             if (e != null) { ring.sourceRate = e.sampleRate; e.addOutputTap(tap) }
         }
 
-        private fun publish() {
+        fun publish() {
             if (closed || host !== this) return
+            chatLines = room.lines
             val code = tree.code.takeIf { peer != null }
             val err = audio?.captureError
             val status = when {
@@ -183,7 +279,10 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
             teardown()
         }
 
-        fun pushMeta() { val m = lastMeta ?: PartyMeta(title = "Waiting for the first track…"); if (peer != null) tree.setMeta(PartyMessages.metaFields(m)) }
+        fun pushMeta() {
+            val m = lastMeta ?: PartyMeta(title = "Waiting for the first track…")
+            if (peer != null) tree.setMeta(LinkedHashMap(PartyMessages.metaFields(m)).apply { putAll(PartyMessages.hostFlags(room.requestsOpen, room.hostName)) })
+        }
 
         // RelayTree.Out
         override fun callFromHost(id: String) {
@@ -196,7 +295,7 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         }
         override fun closeCall(id: String) { calls.remove(id)?.close() }
         override fun send(id: String, msg: Map<String, Any?>) { dataConns[id]?.send(msg) }
-        override fun changed() = publish()
+        override fun changed() = publish()                                  // tree (listener count) and chat room changes
 
         // RtcPeer.Events
         override fun onConnection(c: RtcPeer.DataConn) {
@@ -207,9 +306,10 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
                     @Suppress("UNCHECKED_CAST") val msg = m as Map<String, Any?>
                     if (msg["type"] == "hello") dataConns[c.peer] = c
                     tree.onMessage(c.peer, msg)
+                    try { room.onMessage(c.peer, msg) } catch (e: Exception) { Log.w(TAG, "chat message", e) } // never let a bad message hurt the session
                 }
             }
-            c.onClose = { if (dataConns[c.peer] === c) { dataConns.remove(c.peer); tree.drop(c.peer) } }
+            c.onClose = { if (dataConns[c.peer] === c) { dataConns.remove(c.peer); tree.drop(c.peer); room.leave(c.peer) } }
         }
         override fun onCall(c: RtcPeer.MediaConn) { c.close() } // nobody calls the host
         override fun onDisconnected(reason: String) { serverDown = true; publish() }
@@ -227,7 +327,7 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
             closed = true
             attached?.let { try { it.removeOutputTap(tap) } catch (_: Exception) {} }
             attached = null
-            calls.clear(); dataConns.clear()
+            calls.clear(); dataConns.clear(); room.clear()
             peer?.destroy(); peer = null                     // closes every PeerConnection
             audio?.release(); audio = null
         }
@@ -301,16 +401,40 @@ class PartyManager(context: Context, private val engine: () -> MixEngine?, scope
         }
 
         private fun hello() {
-            hostConn?.send(PartyMessages.hello(canRelay = false))
+            hostConn?.send(PartyMessages.hello(canRelay = false, name = wishedName))
             watchdog?.cancel()
             watchdog = scope.launch { delay(12_000); if (!gotStream && !closed) hello() }
         }
 
+        fun send(msg: Map<String, Any?>) { hostConn?.takeIf { it.open }?.send(msg) }
+        fun rename(name: String) { if (hostConn?.open == true) send(PartyMessages.rename(name)) }
+        fun refresh() = show(statusText)
+
+        private fun addChat(l: ChatLine) {
+            if (!seenChat.add(l.id)) return
+            if (seenChat.size > PartyChat.KEEP * 4) { seenChat.clear(); seenChat.addAll(chatLines.map { it.id }) }
+            chatLines = (chatLines + l).takeLast(PartyChat.KEEP)
+        }
+
         private fun onMsg(m: Map<*, *>) {
             when (m["type"]) {
+                "welcome" -> { PartyChat.cleanName(m["name"] as? String).takeIf { it.isNotEmpty() }?.let { myName = it }; show(statusText) }
+                "chat" -> { PartyMessages.chatOf(m)?.let { addChat(it) }; show(statusText) }
+                "chathist" -> {
+                    for (e in (m["msgs"] as? List<*>).orEmpty().take(PartyChat.KEEP)) (e as? Map<*, *>)?.let(PartyMessages::chatOf)?.let { addChat(it) }
+                    show(statusText)
+                }
+                "reqack" -> {
+                    reqOk = m["ok"] == true
+                    reqStatus = PartyChat.cleanText(m["msg"] as? String).ifEmpty { if (reqOk) "Requested." else "The host couldn't add that." }
+                    show(statusText)
+                }
                 "assign" -> show(if (m["parent"] == "host") "Joining…" else "Joining via another listener…")
                 "feed" -> (m["child"] as? String)?.let { hostConn?.send(PartyMessages.feedfail(it)) } // we don't relay
                 "meta" -> {
+                    chatOn = m["chat"] == true
+                    reqOn = m["requests"] == true
+                    remoteHostName = PartyChat.cleanName(m["hostName"] as? String).ifEmpty { null }
                     (m["listeners"] as? Number)?.let { listeners = it.toInt() }
                     _meta.value = PartyMessages.metaOf(m)
                     show(statusText)

@@ -68,3 +68,17 @@ Use `adb logcat -s PartyManager PartyPeer PartyAudio WebRtcAudioRecordExternal` 
 Things only a device can confirm: the no-mic capture path (`AudioBufferCallback` pacing, no RECORD_AUDIO
 prompt), stereo Opus at high bitrate in both directions, media-stream playout routing, NAT traversal on
 mobile networks (STUN only, same as the web version), background behaviour.
+
+## Chat and song requests
+
+Follows `docs/listen-together-chat.md` (shared with the web version). The pure rules (name / text sanitising, unique names,
+rate limits, request validation and the host's chat room) live in `PartyChat.kt` and are covered by `PartyChatTest`.
+
+* **Host** (`PartyManager.HostSession`): `HostChatRoom` handles `hello`/`rename`/`chat`/`request` next to the relay tree, replays the
+  last 50 lines (`chathist`), and advertises `chat`, `requests` and `hostName` in every `meta`. A validated request goes to the
+  `RequestHandler` that `DropLineControllerImpl` installs: it searches YouTube by name (plain text only), queues the song as the
+  next one (`Item.requested`, ahead of the other songs, arrival order) and re-plans the mix once it is analysed.
+* **Listener** (`PartyManager.ListenerSession`): says its name in `hello`, shows the chat / request box only when the host's `meta`
+  has `chat:true` / `requests:true`, and treats everything it receives as untrusted (re-sanitised, de-duplicated by id).
+* UI state is in `PartyUi` (`chat`, `chatAvailable`, `requestsAvailable`, `userName`, `hostName`, `requestStatus`); the screens are
+  `ui/listen/ListenTogether.kt` and `ui/listen/ChatUi.kt`.

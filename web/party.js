@@ -4,10 +4,13 @@
 // (a tree), so the host's upload stays small. Everyone hears the same mix.
 // Signalling uses the free public PeerJS server; audio flows peer-to-peer.
 
+import { cleanName, cleanText, uniqueName, RateLimiter, checkRequest, CHAT_GAP_MS, CHAT_BURST, REQ_GAP_MS, MAX_PENDING_REQ, HISTORY } from './chat.js';
+
 export const PREFIX = 'dropline-live-';
 export const PUBLIC_LISTEN_URL = 'https://afzalwasfi.github.io/dropline/listen.html';
 const ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_DIRECT = 4;   // listeners fed directly by the host
+const MAX_NODES = 60;     // listeners at once: every one is a direct data connection to the host (chat fan-out grows with it)
 const MAX_RELAY = 3;    // listeners each listener may relay to
 const OPEN_TIMEOUT = 15000; // ms to wait for a connection to the host to open
 const OPEN_TRIES = 3;   // give up and say so after this many attempts that never open
@@ -51,10 +54,15 @@ function openPeer(id) {
 
 // ---------------------------------------------------------------- host
 export class PartyHost {
-  constructor(stream, onChange) {
+  // opts: { hostName, allowRequests, onChat(msg), onRequest(query, fromName) -> Promise<{ok,msg,title?}>, pendingRequests() -> n }
+  constructor(stream, onChange, opts = {}) {
     this.stream = stream; this.onChange = onChange || (() => {});
-    this.nodes = new Map(); // id -> {id, conn, parent: 'host'|id, children, depth, ok, call, canRelay}
+    this.nodes = new Map(); // id -> {id, conn, parent: 'host'|id, children, depth, ok, call, canRelay, name, chatRl, reqRl}
     this.meta = {}; this.code = null; this.peer = null;
+    this.opts = opts;
+    this.hostName = cleanName(opts.hostName) || 'Host';
+    this.allowRequests = opts.allowRequests !== false;
+    this.history = []; this.seq = 0;
   }
   async start() {
     let lastErr;
@@ -81,9 +89,17 @@ export class PartyHost {
   onMsg(conn, msg) {
     if (!msg || typeof msg !== 'object') return;
     const id = conn.peer;
-    if (msg.type === 'hello') this.assign(id, conn, null, msg.canRelay !== false); // native app listeners say canRelay:false
+    if (msg.type === 'hello') {
+      const known = this.nodes.get(id), now = Date.now();
+      if (!known && this.nodes.size >= MAX_NODES) { try { conn.close(); } catch { /* */ } return; }
+      if (known && now - (known.helloAt || 0) < 3000) return; // an honest retry waits 12 s; this is a loop
+      this.assign(id, conn, null, msg.canRelay !== false); this.nodes.get(id).helloAt = now; this.greet(id, msg.name);
+    } // native app listeners say canRelay:false
+    else if (msg.type === 'chat') this.onChatMsg(id, msg.text);
+    else if (msg.type === 'rename') this.rename(id, msg.name);
+    else if (msg.type === 'request') this.onRequestMsg(id, msg.q);
     else if (msg.type === 'playing') { const n = this.nodes.get(id); if (n) n.ok = true; }
-    else if (msg.type === 'feedfail') { const n = this.nodes.get(msg.child); if (n) this.assign(msg.child, n.conn, id); }
+    else if (msg.type === 'feedfail') { const n = this.nodes.get(msg.child); if (n && n.parent === id) this.assign(msg.child, n.conn, id); } // only a child's own parent may report it
     else if (msg.type === 'children') { const n = this.nodes.get(id); if (n) n.reported = msg.n; }
   }
   isDescendant(nodeId, ofId) { // is nodeId inside ofId's subtree?
@@ -120,19 +136,82 @@ export class PartyHost {
       this.send(r, { type: 'feed', child: id });
     }
     this.send(n, { type: 'assign', parent, code: this.code });
-    this.send(n, { type: 'meta', ...this.meta, listeners: this.count });
+    this.send(n, this.metaOut());
     this.broadcastCount();
   }
+  // ---- chat and song requests (rules live in chat.js; everything from a listener is untrusted)
+  metaOut() { return { ...this.meta, type: 'meta', listeners: this.count, chat: true, requests: this.allowRequests, hostName: this.hostName }; }
+  takenNames(except) { const t = [this.hostName]; for (const x of this.nodes.values()) if (x.id !== except && x.name) t.push(x.name); return t; }
+  greet(id, want) {
+    const n = this.nodes.get(id);
+    if (!n) return;
+    const first = !n.name;
+    if (first) {
+      n.name = uniqueName(want, this.takenNames(id));
+      n.chatRl = new RateLimiter(CHAT_GAP_MS, CHAT_BURST); n.reqRl = new RateLimiter(REQ_GAP_MS, 1);
+    }
+    this.send(n, { type: 'welcome', name: n.name });
+    if (first) this.send(n, { type: 'chathist', msgs: this.history }); // not on later hellos: the listener already has it
+    if (first) this.say({ sys: true, text: `${n.name} joined` });
+  }
+  rename(id, want) {
+    const n = this.nodes.get(id);
+    if (!n || !n.name) return;
+    if (!n.chatRl.take()) return;
+    const old = n.name, name = uniqueName(want, this.takenNames(id), old);
+    if (name === old) { this.send(n, { type: 'welcome', name }); return; }
+    n.name = name;
+    this.send(n, { type: 'welcome', name });
+    this.say({ sys: true, text: `${old} is now ${name}` });
+  }
+  say({ name = '', text, host = false, sys = false }) {
+    const t = cleanText(text);
+    if (!t) return null;
+    const msg = { id: ++this.seq, name, text: t, ts: Date.now(), host: !!host, sys: !!sys };
+    this.history.push(msg); if (this.history.length > HISTORY) this.history.shift();
+    for (const n of this.nodes.values()) if (n.name) this.send(n, { type: 'chat', ...msg });
+    try { if (this.opts.onChat) this.opts.onChat(msg); } catch (e) { console.warn('onChat', e); }
+    return msg;
+  }
+  hostSay(text) { return this.say({ name: this.hostName, text, host: true }); }
+  onChatMsg(id, text) {
+    const n = this.nodes.get(id);
+    if (!n || !n.name || !n.chatRl.take()) return;
+    this.say({ name: n.name, text });
+  }
+  async onRequestMsg(id, q) {
+    const n = this.nodes.get(id);
+    if (!n || !n.name) return;
+    const ack = (ok, msg) => this.send(n, { type: 'reqack', ok, msg });
+    if (!this.allowRequests || !this.opts.onRequest) return ack(false, 'Song requests are off right now');
+    if (!n.reqRl.take()) return ack(false, 'Slow down: one request every few seconds');
+    const c = checkRequest(q);
+    if (!c.ok) return ack(false, c.msg);
+    if (this.opts.pendingRequests && this.opts.pendingRequests() >= MAX_PENDING_REQ) return ack(false, 'The request line is full. Try again in a bit');
+    if ((this.reqBusy || 0) >= 2) return ack(false, 'The host is busy looking up other songs. Try again in a moment');
+    this.reqBusy = (this.reqBusy || 0) + 1;
+    ack(true, `Looking for “${c.q}”…`);
+    try {
+      const r = await this.opts.onRequest(c.q, n.name);
+      if (!this.nodes.get(id) && !r.ok) return;
+      ack(!!r.ok, r.msg || (r.ok ? 'Added to the queue' : 'Could not add that'));
+      if (r.ok) this.say({ sys: true, text: `🎵 ${n.name} requested “${r.title || c.q}”` });
+    } catch (e) { console.warn('request', e); ack(false, 'Could not find that song'); }
+    finally { this.reqBusy--; }
+  }
+  setHostName(s) { this.hostName = cleanName(s) || 'Host'; this.setMeta(this.meta); }
+  setAllowRequests(on) { this.allowRequests = !!on; this.setMeta(this.meta); }
   drop(id) {
     const n = this.nodes.get(id);
     if (!n) return;
     this.detach(n);
     this.nodes.delete(id);
+    if (n.name) this.say({ sys: true, text: `${n.name} left` });
     // its children notice their stream closing and say hello again
     this.broadcastCount();
   }
   send(n, msg) { try { if (n && n.conn && n.conn.open) n.conn.send(msg); } catch { /* */ } }
-  setMeta(meta) { this.meta = meta || {}; for (const n of this.nodes.values()) this.send(n, { type: 'meta', ...this.meta, listeners: this.count }); }
+  setMeta(meta) { this.meta = meta || {}; const m = this.metaOut(); for (const n of this.nodes.values()) this.send(n, m); }
   broadcastCount() { for (const n of this.nodes.values()) this.send(n, { type: 'count', listeners: this.count }); this.onChange(); }
   stop() {
     this.closed = true;
@@ -143,11 +222,20 @@ export class PartyHost {
   }
 }
 
+// a chat line from the host, cleaned again here: the listener page must never trust what arrives
+function sanitizeIn(m) {
+  m = m && typeof m === 'object' ? m : {};
+  return { id: +m.id || 0, name: cleanName(m.name), text: cleanText(m.text), ts: +m.ts || Date.now(), host: !!m.host, sys: !!m.sys };
+}
+
 // ---------------------------------------------------------------- listener
 export class PartyListener {
-  constructor(code, { onStream, onMeta, onStatus } = {}) {
+  // chat callbacks: onChat(msg), onHistory(msgs), onWelcome(name), onAck({ok,msg})
+  constructor(code, { onStream, onMeta, onStatus, name, onChat, onHistory, onWelcome, onAck } = {}) {
     this.code = normCode(code);
     this.onStream = onStream || (() => {}); this.onMeta = onMeta || (() => {}); this.onStatus = onStatus || (() => {});
+    this.name = cleanName(name);
+    this.onChat = onChat || (() => {}); this.onHistory = onHistory || (() => {}); this.onWelcome = onWelcome || (() => {}); this.onAck = onAck || (() => {});
     this.children = new Map(); this.stream = null; this.mediaCall = null; this.closed = false; this.retries = 0; this.unopened = 0;
   }
   async start() {
@@ -194,7 +282,7 @@ export class PartyListener {
     } else this.onStatus('unreachable', 'Could not reach the host. A VPN or a strict network on either side can block the connection. Turn off any VPN on both devices, or try another network, then join again.');
   }
   hello() {
-    try { this.hostConn.send({ type: 'hello' }); } catch { /* */ }
+    try { this.hostConn.send({ type: 'hello', name: this.name }); } catch { /* */ }
     clearTimeout(this.watchdog);
     this.watchdog = setTimeout(() => { if (!this.gotStream) this.hello(); }, 12000);
   }
@@ -204,6 +292,10 @@ export class PartyListener {
     else if (m.type === 'feed') this.feed(m.child);
     else if (m.type === 'meta') this.onMeta(m);
     else if (m.type === 'count') this.onMeta({ listeners: m.listeners, countOnly: true });
+    else if (m.type === 'chat') this.onChat(sanitizeIn(m));
+    else if (m.type === 'chathist') this.onHistory(Array.isArray(m.msgs) ? m.msgs.slice(-HISTORY).map(sanitizeIn) : []);
+    else if (m.type === 'welcome') { this.name = cleanName(m.name) || this.name; this.onWelcome(this.name); }
+    else if (m.type === 'reqack') this.onAck({ ok: !!m.ok, msg: cleanText(m.msg) });
     else if (m.type === 'end') { this.ended = true; this.onStatus('ended', 'The host ended the session.'); this.close(); }
   }
   onCall(call) {
@@ -231,6 +323,9 @@ export class PartyListener {
     const pc = call.peerConnection;
     if (pc) pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') lost(); });
   }
+  sendChat(text) { const t = cleanText(text); if (t) try { this.hostConn.send({ type: 'chat', text: t }); } catch { /* */ } return !!t; }
+  sendRequest(q) { try { this.hostConn.send({ type: 'request', q: String(q ?? '').slice(0, 400) }); } catch { /* */ } }
+  rename(name) { this.name = cleanName(name) || this.name; try { this.hostConn.send({ type: 'rename', name: this.name }); } catch { /* */ } }
   feed(child) {
     if (!this.stream) { try { this.hostConn.send({ type: 'feedfail', child }); } catch { /* */ } return; }
     const c = this.peer.call(child, this.stream, CALL_OPTS);

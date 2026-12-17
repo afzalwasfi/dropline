@@ -28,6 +28,9 @@ class Item(
     var played = false
     var playedAt = 0L
     var pinned = false
+    /** A Listen Together song request: pinned (kept when other songs are pinned by hand) and loaded first. */
+    var requested = false
+    var requestedBy: String? = null
     var fails = 0
     var retryAt = 0L
     var error: String? = null
@@ -99,6 +102,39 @@ class QueueModel(
         return fresh.size
     }
 
+    /** Song requests still waiting to play (queued, loading or ready). */
+    fun pendingRequests(): Int = items.count { it.requested && !it.played && it.status != ItemStatus.ERROR && it.status != ItemStatus.PLAYING }
+
+    /**
+     * A Listen Together song request: queue [e] right behind the earlier requests (arrival order), ahead of the rest of
+     * the set, pinned so it is the next song as soon as it is ready. A song that is already in the set (not played yet) is
+     * moved up instead of being added twice. Null if it is on a deck right now.
+     */
+    fun addRequested(e: YtItem, by: String): Item? {
+        val existing = items.firstOrNull { it.kind == Kind.YT && it.ytId == e.id && !it.played }
+        if (existing != null && (existing.status == ItemStatus.PLAYING || existing.status == ItemStatus.NEXT && existing.requested)) return null
+        val it = existing ?: Item(uidSeq++, Kind.YT, e.title, e.channel, ytId = e.id, duration = e.duration)
+        if (existing != null) items.remove(existing)
+        it.requested = true; it.pinned = true; it.requestedBy = by
+        val lastReq = items.indexOfLast { o -> o.requested && !o.played }
+        val at = if (lastReq >= 0) lastReq + 1
+        else items.indexOfFirst { o -> !o.played && o.status != ItemStatus.PLAYING && o.status != ItemStatus.NEXT }.let { i -> if (i < 0) items.size else i }
+        items.add(at, it)
+        return it
+    }
+
+    /**
+     * Should the planned mix into [plannedUid] be re-planned now that the requested song [uid] is ready? Yes unless that
+     * song is already planned, or an earlier request is.
+     */
+    fun requestShouldReplan(uid: Long, plannedUid: Long): Boolean {
+        if (uid == plannedUid) return false
+        val mine = items.indexOfFirst { it.uid == uid }
+        val planned = items.indexOfFirst { it.uid == plannedUid }
+        if (mine < 0 || items[mine].status != ItemStatus.READY) return false
+        return !(planned in 0 until mine && items[planned].requested)
+    }
+
     fun resolveFailed(ph: Item, message: String) {
         ph.status = ItemStatus.ERROR; ph.error = message; ph.channel = "Could not load"
     }
@@ -111,6 +147,7 @@ class QueueModel(
     fun nextToProcess(shuffle: Boolean = false): Item? {
         val now = clock()
         val queued = items.filter { it.status == ItemStatus.QUEUED && it.retryAt <= now }
+        queued.firstOrNull { it.requested }?.let { return it }   // song requests jump the line
         return if (shuffle) queued.randomOrNull(random) else queued.firstOrNull()
     }
 
@@ -180,7 +217,7 @@ class QueueModel(
     /** web hooks.shouldReplan: a clearly better (+0.12) candidate became ready before the planned mix. */
     fun shouldReplan(outUid: Long, outA: Analysis, inUid: Long, settings: Settings): Boolean {
         val incoming = find(inUid)
-        if (!settings.smart || incoming == null || incoming.pinned || replannedFor == outUid) return false
+        if (!settings.smart || Planner.style(settings.style).auto || incoming == null || incoming.pinned || replannedFor == outUid) return false // Auto picks at random: nothing to improve
         val inA = incoming.analysis ?: return false
         fun sc(i: Item, a: Analysis) = Planner.mixScore(outA, a, settings).total - items.indexOf(i) * (if (settings.shuffle) 0.0 else 0.004)
         val planned = sc(incoming, inA)
@@ -198,7 +235,7 @@ class QueueModel(
     // ------------------------------------------------------------ engine events (web hooks.onEvent)
     fun onTrackStart(uid: Long, prevUid: Long?, planLabel: String?) {
         replannedFor = null
-        find(uid)?.let { it.status = ItemStatus.PLAYING; it.pinned = false }
+        find(uid)?.let { it.status = ItemStatus.PLAYING; it.pinned = false; it.requested = false }
         if (prevUid != null) markPlayed(prevUid)
         val t = find(uid)?.title
         if (t != null) log("▶ ${cleanTitle(t)}" + (planLabel?.let { " · $it" } ?: ""))
@@ -238,8 +275,9 @@ class QueueModel(
     fun togglePin(uid: Long): Boolean {
         val it = find(uid) ?: return false
         val was = it.pinned
-        for (i in items) i.pinned = false
+        for (i in items) if (i === it || !i.requested) i.pinned = false   // song requests stay pinned
         it.pinned = !was
+        if (!it.pinned) it.requested = false
         if (it.pinned && it.played) { it.played = false; if (it.status == ItemStatus.PLAYED) it.status = ItemStatus.READY }
         return it.pinned
     }

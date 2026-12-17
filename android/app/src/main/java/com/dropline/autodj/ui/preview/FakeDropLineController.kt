@@ -1,6 +1,7 @@
 package com.dropline.autodj.ui.preview
 
 import com.dropline.autodj.state.AppState
+import com.dropline.autodj.state.ChatLine
 import com.dropline.autodj.state.DropLineController
 import com.dropline.autodj.state.ItemStatus
 import com.dropline.autodj.state.LogLine
@@ -68,6 +69,8 @@ class FakeDropLineController(
     private var extra = ArrayList<QueueItem>()
     private var nextUid = 100L
     private var party = PartyUi()
+    private var userName = "Guest-4821"
+    private var allowRequests = true
     private val log = ArrayList<LogLine>()
 
     private val _state = MutableStateFlow(AppState())
@@ -91,9 +94,13 @@ class FakeDropLineController(
     fun poseWaiting() = poseAt(SLOT * 2 + 18.0)
     fun poseBlending() = poseAt(SLOT * 2 + 35.5)
     fun poseSwapped() = poseAt(SLOT * 3 + 4.0)
-    fun poseParty(hosting: Boolean, listeners: Int = 3): FakeDropLineController {
-        party = if (hosting) PartyUi(hosting = true, code = "K7Q2XD", shareUrl = com.dropline.autodj.party.PartyCodes.shareUrl("K7Q2XD"), listeners = listeners, status = "Live · $listeners listening")
-        else PartyUi(joining = true, code = "K7Q2XD", status = "Listening to K7Q2XD · in sync")
+    fun poseParty(hosting: Boolean, listeners: Int = 3, chat: Boolean = false): FakeDropLineController {
+        val lines = if (chat) FakeChat else emptyList()
+        party = if (hosting) PartyUi(hosting = true, code = "K7Q2XD", shareUrl = com.dropline.autodj.party.PartyCodes.shareUrl("K7Q2XD"), listeners = listeners, status = "Live · $listeners listening",
+            userName = userName, chat = lines, chatAvailable = true, requestsAvailable = allowRequests)
+        else PartyUi(joining = true, code = "K7Q2XD", status = "Listening to K7Q2XD · in sync",
+            userName = userName, chat = lines, chatAvailable = chat, requestsAvailable = chat, hostName = if (chat) "Maya" else null,
+            requestStatus = if (chat) "Queued “Levels” — it plays next." else null)
         refresh(); return this
     }
 
@@ -336,4 +343,19 @@ class FakeDropLineController(
     override fun stopParty() { party = PartyUi(); refresh() }
     override fun joinParty(code: String) { party = PartyUi(joining = true, code = code.uppercase(), status = "Connecting to ${code.uppercase()}…"); refresh() }
     override fun leaveParty() { party = PartyUi(); refresh() }
+    override fun setUserName(name: String) { userName = name; party = party.copy(userName = name); refresh() }
+    override fun sendChat(text: String) {
+        val t = text.trim(); if (t.isEmpty()) return
+        party = party.copy(chat = (party.chat + ChatLine("l${party.chat.size}", userName, t, System.currentTimeMillis(), host = party.hosting)).takeLast(100)); refresh()
+    }
+    override fun sendRequest(query: String) { party = party.copy(requestStatus = "Queued “${query.trim().take(40)}” — it plays next.", requestOk = true); refresh() }
+    override fun setAllowRequests(allow: Boolean) { allowRequests = allow; party = party.copy(requestsAvailable = allow && party.hosting); refresh() }
 }
+
+private val FakeChat = listOf(
+    ChatLine("1", "", "Maya joined", 1_000, system = true),
+    ChatLine("2", "Maya", "this mix is unreal 🔥", 2_000, host = true),
+    ChatLine("3", "Guest-4821", "the drop into Levels!!", 3_000),
+    ChatLine("4", "Sam", "can we get some Daft Punk next?", 4_000),
+    ChatLine("5", "", "Sam requested “One More Time”", 5_000, system = true),
+)

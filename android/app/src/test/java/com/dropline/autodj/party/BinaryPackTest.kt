@@ -90,4 +90,31 @@ class BinaryPackTest {
         assertEquals(126.03, back["bpm"]); assertEquals(3L, back["listeners"])
         assertSame(DataCodec.CloseRequest, DataCodec.Decoder(DataCodec.JSON).decode("""{"__peerData":{"type":"close"}}""".encodeToByteArray()))
     }
+
+    // ------------------------------------------------------------ hostile input (a stranger's data channel)
+    @Test fun hostileArrayAndMapLengthsAreRejectedWithoutAllocating() {
+        for (hex in listOf("dd7fffffff", "ddffffffff", "df7fffffff", "dfffffffff", "dcffff", "deffff", "91dd7fffffff", "db7fffffff", "d97fffffff")) {
+            try { BinaryPack.unpack(Golden.bytes(hex)); org.junit.Assert.fail("accepted $hex") } catch (_: BinaryPack.Failure) { /* expected */ }
+        }
+    }
+
+    @Test fun hostileLengthWithEnoughBytesStillWorks() {
+        // a 3-element array16 declared honestly is fine
+        assertEquals(listOf(1L, 2L, 3L), BinaryPack.unpack(Golden.bytes("dc0003010203")))
+    }
+
+    @Test fun deepNestingIsRejected() {
+        val deep = ByteArray(5_000) { 0x91.toByte() } + byteArrayOf(0xc0.toByte())     // [[[[...[null]...]]]]
+        try { BinaryPack.unpack(deep); org.junit.Assert.fail("accepted 5000 levels") } catch (_: BinaryPack.Failure) { /* expected, and no StackOverflowError */ }
+        val deepMap = ByteArray(5_000) { i -> if (i % 2 == 0) 0x81.toByte() else 0xc0.toByte() }   // {null: {null: ...
+        try { BinaryPack.unpack(deepMap); org.junit.Assert.fail("accepted deep maps") } catch (_: BinaryPack.Failure) { }
+    }
+
+    @Test fun reasonableNestingStillUnpacks() {
+        val nested = ByteArray(20) { 0x91.toByte() } + byteArrayOf(0xc0.toByte())
+        var v = BinaryPack.unpack(nested)
+        var levels = 0
+        while (v is List<*>) { v = v.single(); levels++ }
+        assertEquals(20, levels); assertNull(v)
+    }
 }

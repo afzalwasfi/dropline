@@ -69,6 +69,8 @@ class DropLineEngine(
 
     internal class Cur(val deck: Deck, val item: MixTrack, val startBar: Int) {
         val a: Analysis get() = item.a
+        /** Auto: this transition's random roll, made once per outgoing song so re-plans keep it. */
+        var auto: AutoRoll? = null
     }
 
     internal class Plan(
@@ -532,12 +534,15 @@ class DropLineEngine(
         val t = max(now + 0.03, tQ - beat)
         for (d in arrayOf(o, i)) for (prm in d.params) prm.cancelAndHoldAtTime(t)
         i.fader.linearRampToValueAtTime(1.0, tQ); i.high.linearRampToValueAtTime(1.0, tQ); i.hpf.linearRampToValueAtTime(10.0, tQ)
-        i.low.setValueAtTime(0.0, tQ - 0.02); i.low.linearRampToValueAtTime(1.0, tQ + 0.04)
+        // inside a mashup the held values are NOT a few dB off: past the half-way point the bass (mashupOut) or the vocals (mashupIn) have already swapped
+        val late = t >= p.tS0 + (p.tSw - p.tS0) / 2
+        val bassDone = late && p.variant == "mashupOut"; val vocalIn = late && p.variant == "mashupIn"
+        if (!bassDone) { i.low.setValueAtTime(0.0, tQ - 0.02); i.low.linearRampToValueAtTime(1.0, tQ + 0.04) }
         // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
-        curve(i.mid, tQ, tQ + beat * 0.5, MID_IN_2, 1.0, "smooth", 6)
+        curve(i.mid, tQ, tQ + beat * 0.5, if (vocalIn) 1.0 else MID_IN_2, 1.0, "smooth", 6)
         val tEnd = tQ + 4 * beat
-        o.low.setValueAtTime(1.0, tQ - 0.02); o.low.linearRampToValueAtTime(0.0, tQ + 0.04)
-        curve(o.mid, tQ, tQ + beat * 0.5, 0.85, MID_OUT, "smooth", 6)
+        if (!bassDone) { o.low.setValueAtTime(1.0, tQ - 0.02); o.low.linearRampToValueAtTime(0.0, tQ + 0.04) }
+        curve(o.mid, tQ, tQ + beat * 0.5, if (vocalIn) MID_KILL else 0.85, if (vocalIn) MID_KILL else MID_OUT, "smooth", 6)
         o.hpf.setValueAtTime(10.0, tQ); o.hpf.exponentialRampToValueAtTime(600.0, tEnd)
         curve(o.fader, tQ, tEnd, 1.0, 0.0, "out", 10)
         var tFree = tEnd + 0.3
@@ -556,14 +561,18 @@ class DropLineEngine(
     private class Ctx(
         val A: Analysis, val B: Analysis, val cur: Cur, val inDeck: Deck, val outDeck: Deck, val next: MixTrack,
         val tm: TempoMatch, val kS: Double, val semis: Double, val curBar: Int, val minPlayBar: Int,
-        val urgent: Urgency, val st: StyleParams, val style: Style, val now: Double,
+        val urgent: Urgency, val st: StyleParams, val style: StyleParams, val now: Double,
+        val auto: AutoRoll? = null, val autoVariant: String? = null,
     )
 
     internal fun buildPlan(cur: Cur, inDeck: Deck, next: MixTrack): Plan? {
         val A = cur.a; val B = next.a; val outDeck = cur.deck
         val now = now()
-        val style = settingsField.style
-        val st = Planner.style(style)
+        var st = Planner.style(settingsField.style)
+        // Auto: roll this transition once per outgoing song (re-plans keep the same roll), as a one-off style
+        var auto: AutoRoll? = null
+        if (st.auto) { auto = cur.auto ?: Planner.rollAuto(random).also { cur.auto = it }; st = auto.style }
+        val style = st
         val urgent = this.urgent
         val tm = tempoMatch(A.bpm, B.bpm)
         val confOk = A.conf.beat >= 0.42 && B.conf.beat >= 0.42
@@ -572,9 +581,10 @@ class DropLineEngine(
         val semis = 12 * kotlin.math.log2(exp(-tm.d))
         val kS = keyScore(A.key, B.key, semis)
         val minPlayBar = if (urgent.truthy) curBar else max(curBar, cur.startBar + st.minLead)
-        val o = Ctx(A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now)
+        val autoCut = auto != null && auto.mode.startsWith("cut-") && !urgent.truthy
+        val o = Ctx(A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, auto, if (autoCut) auto!!.mode.substring(4) else null)
         var plan: Plan? = null
-        if (urgent != Urgency.SKIP && tm.ok && confOk) plan = planBlend(o)
+        if (urgent != Urgency.SKIP && tm.ok && confOk && !autoCut) plan = planBlend(o)
         if (plan == null) plan = planCut(o)
         if (plan == null) plan = planTail(o)
         return plan
@@ -585,12 +595,19 @@ class DropLineEngine(
         var L = if (urgent.truthy) 4 else o.st.blend
         val F = if (urgent.truthy) 2 else o.st.fade
         var drumsOnly = false
-        if (settingsField.harmonic && o.kS < 0.42) { L = min(L, 4); drumsOnly = true }
+        // Auto can ask for a mashup (vocal band of one song over the bass/drums/highs of the other). It needs a long enough
+        // overlap, no rush, and keys that fit: a vocal over a clashing bed is the one thing a mashup must not be.
+        val auto = o.auto
+        var mash: String? = if (auto != null && !urgent.truthy && (auto.mode == "mashupIn" || auto.mode == "mashupOut") && L >= 8 && o.kS >= MASHUP_MIN_KEY) auto.mode else null
+        if (auto != null && auto.mode == "drums") drumsOnly = true
+        if (settingsField.harmonic && o.kS < 0.42) { L = min(L, 4); drumsOnly = true; mash = null }
+        if (drumsOnly) mash = null
         val k = o.tm.k // incoming beats per outgoing beat
         val E = entryBarFor(B, o.style, "blend")
         // limit L so incoming start position stays inside the file
         while (L >= 4 && beatTime(B, barToBeat(B, E) - 4.0 * L * k) < 0) L -= 4
         if (L < 4) { why = "no room before entry bar $E"; return null }
+        if (L < 8) mash = null // the entry was too close to the start of the file: a 4-bar overlap is not enough for a mashup
         var S = chooseExitBar(A, o.style, o.cur.startBar, max(o.curBar + 1 + L, o.minPlayBar + L), F, urgent)
         if (S == null && o.minPlayBar > o.curBar) S = chooseExitBar(A, o.style, o.cur.startBar, o.curBar + 1 + L, F, Urgency.NOW)
         if (S == null) { why = "no exit bar (min ${max(o.curBar + 1 + L, o.minPlayBar + L)}, last ${A.lastMusicBar})"; return null }
@@ -652,19 +669,42 @@ class DropLineEngine(
         curve(I.fader, tIn, tHalf, 0.0, 1.0, "in")
         I.low.setValueAtTime(0.0, tIn)
         I.mid.setValueAtTime(m1, tIn)
-        curve(I.mid, tHalf, tSw - 0.02, m1, m2, "smooth", 10)
-        curve(I.high, tIn, tSw - 0.02, 0.7, h2, "smooth", 8)
-        expRamp(I.hpf, tIn, tHalf, if (drumsOnly) 500.0 else 300.0, if (drumsOnly) 260.0 else 10.0)
-        if (drumsOnly) { I.hpf.setValueAtTime(260.0, tSw - 0.03); I.hpf.exponentialRampToValueAtTime(10.0, tSw + beat * 0.5) }
-        curve(O.mid, tHalf, tSw - 0.02, 1.0, oM, "smooth", 10)
-        curve(O.high, tHalf, tSw - 0.02, 1.0, 0.82, "smooth", 8)
-        // bass swap on the downbeat (one kick + one bassline at a time, always)
-        O.low.setValueAtTime(1.0, tSw - 0.02); O.low.linearRampToValueAtTime(0.0, tSw + 0.04)
-        I.low.setValueAtTime(0.0, tSw - 0.02); I.low.linearRampToValueAtTime(1.0, tSw + 0.04)
-        // mid (vocal) swap on the same downbeat
-        curve(I.mid, tSw, tSw + beat * 0.5, m2, 1.0, "smooth", 6)
-        curve(I.high, tSw, tSw + beat * 2, h2, 1.0, "smooth", 4)
-        curve(O.mid, tSw, tSw + beat * 0.5, oM, MID_OUT, "smooth", 6)
+        if (mash == "mashupIn") {
+            // the NEW vocal band comes in over the CURRENT music at the half-way point; the old mids (its vocal) go. The bass stays with the old track until the swap.
+            curve(I.high, tIn, tHalf, 0.7, h2, "smooth", 8)
+            curve(I.mid, tHalf, tHalf + beat, m1, 1.0, "smooth", 6)
+            curve(I.high, tHalf, tHalf + beat * 2, h2, 0.8, "smooth", 4)
+            curve(O.mid, tHalf, tHalf + beat, 1.0, MID_KILL, "smooth", 6)
+            curve(O.high, tHalf, tSw - 0.02, 1.0, 0.95, "smooth", 6)
+            expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
+            O.low.setValueAtTime(1.0, tSw - 0.02); O.low.linearRampToValueAtTime(0.0, tSw + 0.04)
+            I.low.setValueAtTime(0.0, tSw - 0.02); I.low.linearRampToValueAtTime(1.0, tSw + 0.04)
+            curve(I.high, tSw, tSw + beat * 2, 0.8, 1.0, "smooth", 4)
+        } else if (mash == "mashupOut") {
+            // the NEW music (bass, drums, highs) comes in at the half-way point and the old bass goes, but the OLD vocal band stays on top of it. The vocals swap on the downbeat.
+            curve(I.high, tIn, tHalf, 0.7, h2, "smooth", 8)
+            expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
+            O.low.setValueAtTime(1.0, tHalf - 0.02); O.low.linearRampToValueAtTime(0.0, tHalf + 0.06)
+            I.low.setValueAtTime(0.0, tHalf - 0.02); I.low.linearRampToValueAtTime(1.0, tHalf + 0.06)
+            curve(O.high, tHalf, tSw - 0.02, 1.0, 0.5, "smooth", 6) // the old track's own highs and hats step back, the new ones carry the beat
+            curve(I.high, tHalf, tSw - 0.02, h2, 1.0, "smooth", 6)
+            curve(I.mid, tSw, tSw + beat * 0.5, m1, 1.0, "smooth", 6)
+            curve(O.mid, tSw, tSw + beat * 0.5, 1.0, MID_OUT, "smooth", 6)
+        } else {
+            curve(I.mid, tHalf, tSw - 0.02, m1, m2, "smooth", 10)
+            curve(I.high, tIn, tSw - 0.02, 0.7, h2, "smooth", 8)
+            expRamp(I.hpf, tIn, tHalf, if (drumsOnly) 500.0 else 300.0, if (drumsOnly) 260.0 else 10.0)
+            if (drumsOnly) { I.hpf.setValueAtTime(260.0, tSw - 0.03); I.hpf.exponentialRampToValueAtTime(10.0, tSw + beat * 0.5) }
+            curve(O.mid, tHalf, tSw - 0.02, 1.0, oM, "smooth", 10)
+            curve(O.high, tHalf, tSw - 0.02, 1.0, 0.82, "smooth", 8)
+            // bass swap on the downbeat (one kick + one bassline at a time, always)
+            O.low.setValueAtTime(1.0, tSw - 0.02); O.low.linearRampToValueAtTime(0.0, tSw + 0.04)
+            I.low.setValueAtTime(0.0, tSw - 0.02); I.low.linearRampToValueAtTime(1.0, tSw + 0.04)
+            // mid (vocal) swap on the same downbeat
+            curve(I.mid, tSw, tSw + beat * 0.5, m2, 1.0, "smooth", 6)
+            curve(I.high, tSw, tSw + beat * 2, h2, 1.0, "smooth", 4)
+            curve(O.mid, tSw, tSw + beat * 0.5, oM, MID_OUT, "smooth", 6)
+        }
         expRamp(O.hpf, tSw, tEnd, 10.0, if (F <= 2) 700.0 else 380.0)
         curve(O.fader, tSw, tEnd, 1.0, 0.0, "out", 16)
         var tFree = tEnd + 0.3
@@ -677,8 +717,13 @@ class DropLineEngine(
         }
         val firstEventTime = min(tG0 ?: Double.POSITIVE_INFINITY, tIn - 0.02)
         return Plan(
-            kind = "blend", variant = if (drumsOnly) "drums" else if (L >= 16) "long" else "blend",
-            label = if (drumsOnly) "Drum-only blend (key clash avoided)" else "Beatmatched $L-bar blend + bass swap",
+            kind = "blend", variant = mash ?: (if (drumsOnly) "drums" else if (L >= 16) "long" else "blend"),
+            label = when {
+                mash == "mashupIn" -> "Mashup: new vocal over the current music ($L bars)"
+                mash == "mashupOut" -> "Mashup: current vocal over the new music ($L bars)"
+                drumsOnly -> if (auto != null && auto.mode == "drums" && !(settingsField.harmonic && o.kS < 0.42)) "Drums-only blend" else "Drum-only blend (key clash avoided)"
+                else -> "Beatmatched $L-bar blend + bass swap"
+            },
             L = L, F = F, S = S, E = E, tm = o.tm, keyScore = o.kS, semis = o.semis, rOut = outDeck.rateAt(tS0), rIn = rates[0],
             tS0 = tS0, tSw = tSw, tEnd = tEnd, tFree = tFree, firstEventTime = firstEventTime, preGlideT = tG0,
             outDeck = outDeck, inDeck = inDeck, outgoing = o.cur, incoming = Cur(inDeck, o.next, E),
@@ -689,6 +734,7 @@ class DropLineEngine(
         val A = o.A; val urgent = o.urgent
         val build = if (urgent.truthy) 1 else 2
         val skipVariant = if (urgent == Urgency.SKIP) (if (settingsField.fx) "echo" else "filter") else null
+        val forced = skipVariant ?: o.autoVariant?.takeIf { settingsField.fx || it == "filter" }
         var S = chooseExitBar(A, o.style, o.cur.startBar, max(o.curBar + 1 + build, o.minPlayBar), 1, urgent)
         if (S == null && o.minPlayBar > o.curBar) S = chooseExitBar(A, o.style, o.cur.startBar, o.curBar + 1 + build, 1, Urgency.NOW)
         if (S == null) return null
@@ -696,7 +742,7 @@ class DropLineEngine(
         val tSw = o.outDeck.timeAtPos(barTime(A, S))
         val tB0 = o.outDeck.timeAtPos(barTime(A, S - build))
         if (tB0 < o.now + 0.3) return null
-        return scheduleCut(o, S, E, tSw, tB0, build, skipVariant,
+        return scheduleCut(o, S, E, tSw, tB0, build, forced,
             if (skipVariant != null) "Skip · " + (if (skipVariant == "echo") "echo out + drop" else "filter + drop") else null)
     }
 
@@ -784,6 +830,9 @@ class DropLineEngine(
         p
     }
 
+    /** Auto tests: make the playing song's next transition this roll (instead of a random one). */
+    internal fun debugForceAuto(roll: AutoRoll) { synchronized(lock) { cur!!.auto = roll } }
+
     internal val debugPlan: Plan? get() = synchronized(lock) { plan }
     internal val debugNow: Double get() = synchronized(lock) { now() }
     internal var debugUrgent: Urgency
@@ -795,6 +844,9 @@ class DropLineEngine(
         const val MID_IN_1 = 0.1
         const val MID_IN_2 = 0.16
         const val MID_OUT = 0.06
+        /** mashups: the vocal band that has to go (still faintly audible, like a DJ's EQ kill), and the key-compatibility floor */
+        const val MID_KILL = 0.05
+        const val MASHUP_MIN_KEY = 0.5
 
         fun dbToLin(d: Double): Double = 10.0.pow(d / 20)
 

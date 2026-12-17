@@ -32,6 +32,7 @@ private fun atomicWrite(f: File, text: String) {
 class JsonStore(private val dir: File) : Store {
     private val settingsFile = File(dir, "settings.json")
     private val queueFile = File(dir, "queue.json")
+    private val nameFile = File(dir, "username.txt")
 
     override fun loadSettings(): SavedSettings? =
         settingsFile.takeIf { it.isFile }?.let { runCatching { json.decodeFromString(SavedSettings.serializer(), it.readText()) }.getOrNull() }
@@ -41,6 +42,9 @@ class JsonStore(private val dir: File) : Store {
     override fun loadQueue(): List<SavedItem> =
         queueFile.takeIf { it.isFile }?.let { runCatching { json.decodeFromString(ListSerializer(SavedItem.serializer()), it.readText()) }.getOrNull() }
             ?: emptyList()
+
+    override fun loadUserName(): String? = nameFile.takeIf { it.isFile }?.let { runCatching { it.readText().trim() }.getOrNull() }?.ifEmpty { null }
+    override fun saveUserName(name: String) = atomicWrite(nameFile, name)
 
     override fun saveQueue(items: List<SavedItem>) = atomicWrite(queueFile, json.encodeToString(ListSerializer(SavedItem.serializer()), items))
 }

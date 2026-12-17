@@ -100,6 +100,8 @@ class PhoneScreens {
     @Test fun listen_host_live() = paparazzi.snapshot { Sheet { ListenTogetherContent(FakeDropLineController().poseParty(true).state.value.party, {}, {}, {}, {}) } }
     @Test fun listen_join() = paparazzi.snapshot { Sheet { ListenTogetherContent(com.dropline.autodj.state.PartyUi(), {}, {}, {}, {}, initialTab = 1) } }
     @Test fun listen_joined() = paparazzi.snapshot { Sheet { ListenTogetherContent(FakeDropLineController().poseParty(false).state.value.party, {}, {}, {}, {}) } }
+    @Test fun listen_host_chat() = paparazzi.snapshot { Sheet { ListenTogetherContent(FakeDropLineController().poseParty(true, chat = true).state.value.party, {}, {}, {}, {}) } }
+    @Test fun listen_joined_chat() = paparazzi.snapshot { Sheet { ListenTogetherContent(FakeDropLineController().poseParty(false, chat = true).state.value.party, {}, {}, {}, {}) } }
 }
 
 @Composable

@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -83,11 +86,15 @@ fun ListenTogetherContent(
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     initialTab: Int = 0,
+    onChat: (String) -> Unit = {},
+    onRequest: (String) -> Unit = {},
+    onName: (String) -> Unit = {},
+    onAllowRequests: (Boolean) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(if (party.joining) 1 else initialTab) }
     val locked = party.hosting || party.joining
     val shownTab = when { party.hosting -> 0; party.joining -> 1; else -> tab }
-    Column(modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+    Column(modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Groups, contentDescription = null, tint = DL.Pink, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
@@ -113,7 +120,7 @@ fun ListenTogetherContent(
         }
         Spacer(Modifier.height(20.dp))
         AnimatedContent(shownTab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "lt") { t ->
-            if (t == 0) HostPane(party, onStart, onStop) else JoinPane(party, onJoin, onLeave)
+            if (t == 0) HostPane(party, onStart, onStop, onChat, onName, onAllowRequests) else JoinPane(party, onJoin, onLeave, onChat, onRequest, onName)
         }
         val err = party.error
         if (err != null) {
@@ -124,7 +131,7 @@ fun ListenTogetherContent(
 }
 
 @Composable
-private fun HostPane(party: PartyUi, onStart: () -> Unit, onStop: () -> Unit) {
+private fun HostPane(party: PartyUi, onStart: () -> Unit, onStop: () -> Unit, onChat: (String) -> Unit, onName: (String) -> Unit, onAllowRequests: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val haptic = rememberHaptic()
@@ -174,7 +181,13 @@ private fun HostPane(party: PartyUi, onStart: () -> Unit, onStop: () -> Unit) {
                 Text("Copy link", color = DL.Text)
             }
         }
+        Spacer(Modifier.height(20.dp))
+        NameField(party.userName, onName)
         Spacer(Modifier.height(12.dp))
+        AllowRequestsRow(party.requestsAvailable, onAllowRequests)
+        Spacer(Modifier.height(16.dp))
+        ChatPanel(party.chat, party.userName, hosting = true, onSend = onChat)
+        Spacer(Modifier.height(16.dp))
         OutlinedButton(
             onClick = { haptic(true); onStop() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50),
             border = androidx.compose.foundation.BorderStroke(1.dp, DL.Err.copy(alpha = 0.5f)),
@@ -203,17 +216,28 @@ private fun CodeTiles(code: String) {
 }
 
 @Composable
-private fun JoinPane(party: PartyUi, onJoin: (String) -> Unit, onLeave: () -> Unit) {
+private fun JoinPane(party: PartyUi, onJoin: (String) -> Unit, onLeave: () -> Unit, onChat: (String) -> Unit, onRequest: (String) -> Unit, onName: (String) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     val haptic = rememberHaptic()
     if (party.joining) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            Rings(Modifier.fillMaxWidth(0.45f).aspectRatio(1f), Icons.Rounded.Headphones, DL.Cyan)
+            val withChat = party.chatAvailable
+            Rings(Modifier.fillMaxWidth(if (withChat) 0.28f else 0.45f).aspectRatio(1f), Icons.Rounded.Headphones, DL.Cyan)
             Spacer(Modifier.height(16.dp))
             party.code?.let { CodeTiles(it) }
             Spacer(Modifier.height(12.dp))
             Text(party.status ?: "Connecting…", style = MaterialTheme.typography.bodyMedium, color = DL.Dim, textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (withChat) {
+                Spacer(Modifier.height(20.dp))
+                NameField(party.userName, onName)
+                Spacer(Modifier.height(16.dp))
+                ChatPanel(party.chat, party.userName, hosting = false, onSend = onChat)
+                if (party.requestsAvailable) {
+                    Spacer(Modifier.height(16.dp))
+                    RequestBox(party.requestStatus, party.requestOk, onRequest)
+                }
+            }
             Spacer(Modifier.height(20.dp))
             OutlinedButton(
                 onClick = { haptic(true); onLeave() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50),
@@ -225,6 +249,8 @@ private fun JoinPane(party: PartyUi, onJoin: (String) -> Unit, onLeave: () -> Un
     Column(Modifier.fillMaxWidth()) {
         Text("Enter the 6-character code your friend sees on their screen.", style = MaterialTheme.typography.bodyMedium, color = DL.Dim)
         Spacer(Modifier.height(14.dp))
+        NameField(party.userName, onName)
+        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = code,
             onValueChange = { v -> code = v.uppercase().filter { it.isLetterOrDigit() }.take(6) },

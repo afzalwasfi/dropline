@@ -90,10 +90,24 @@ def _entry(e):
     }
 
 
-def resolve(query):
+def resolve(query, search_only=False):
+    """search_only: treat the text as a song NAME no matter what it looks like (used for Listen Together
+    requests from other people: never follow a link or playlist someone else typed)."""
     query = query.strip()
     if not query:
         return []
+    if search_only:
+        query = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", query)[:120].strip()
+        if not query:
+            return []
+        with _ydl({"extract_flat": "in_playlist", "skip_download": True, "noplaylist": True}) as ydl:
+            info = ydl.extract_info("ytsearch1:" + query, download=False)
+        out = []
+        for e in (info.get("entries") or []):
+            it = _entry(e) if e else None
+            if it:
+                out.append(it)
+        return out[:1]
     is_url = query.startswith("http://") or query.startswith("https://") or "youtu" in query
     if not is_url:
         query = "ytsearch1:" + query  # plain text -> search YouTube, take best hit
@@ -257,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/resolve":
                 if not yt_dlp:
                     return self._json({"error": "yt-dlp is not installed (pip install yt-dlp)"}, 500)
-                items = resolve((q.get("q") or [""])[0])
+                items = resolve((q.get("q") or [""])[0], search_only=(q.get("mode") or [""])[0] == "search")
                 return self._json({"items": items})
             if u.path == "/api/audio":
                 vid = (q.get("id") or [""])[0]

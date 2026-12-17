@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -75,6 +76,7 @@ fun styleIcon(s: Style): ImageVector = when (s) {
     Style.ENERGY -> Icons.Rounded.Bolt
     Style.CLUB -> Icons.Rounded.Nightlife
     Style.FULL -> Icons.Rounded.Album
+    Style.AUTO -> Icons.Rounded.Casino
 }
 
 private fun styleAccent(s: Style): Color = when (s) {
@@ -82,6 +84,7 @@ private fun styleAccent(s: Style): Color = when (s) {
     Style.ENERGY -> DL.Warn
     Style.CLUB -> DL.Violet
     Style.FULL -> DL.Cyan
+    Style.AUTO -> DL.Ok
 }
 
 @Composable

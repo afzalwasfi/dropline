@@ -31,6 +31,8 @@ data class StyleParams(
     val entry: String,       // "hook" | "entry"
     val firstEntry: String,  // "hook" | "start"
     val energy: Boolean = false,
+    /** Auto: the engine rolls a one-off style for every transition ([Planner.rollAuto]). */
+    val auto: Boolean = false,
 )
 
 /** JS `urgent`: false | true ("mix now", next phrase) | 'skip' (next bar, any bar). */
@@ -42,8 +44,15 @@ data class TempoMatch(val q: Double, val d: Double, val k: Double, val ok: Boole
 
 data class MixScore(val total: Double, val tempoS: Double, val keyS: Double, val energyS: Double, val tm: TempoMatch, val semis: Double)
 
-/** A candidate for [Planner.chooseNext] (JS `{item, a, index, pinned}`). */
-data class Candidate<T>(val item: T, val a: Analysis, val index: Int, val pinned: Boolean = false)
+/** A candidate for [Planner.chooseNext] (JS `{item, a, index, pinned, rank}`). Among pinned songs the lowest rank (else index) goes first. */
+data class Candidate<T>(val item: T, val a: Analysis, val index: Int, val pinned: Boolean = false, val rank: Long? = null)
+
+/**
+ * One random Auto transition (JS rollAuto). mode: blend | long | drums | mashupIn | mashupOut | cut-echo | cut-reverb | cut-filter.
+ * mashupIn = the NEW song's vocal band over the CURRENT song's bass/drums/highs; mashupOut = the CURRENT vocal band over the NEW music.
+ * (Mashups use the 3-band isolator, not stem separation: the "vocal band" is the mids.)
+ */
+data class AutoRoll(val mode: String, val L: Int, val style: StyleParams)
 
 object Planner {
     val STYLES: Map<String, StyleParams> = mapOf(
@@ -51,9 +60,36 @@ object Planner {
         "energy" to StyleParams("Full Energy", "Peak-time, non-stop: only the hottest parts · 30–40 s per song · high-energy tracks first", 35.0, 30.0, 40.0, 4, 4, 2, "hook", "hook", energy = true),
         "club" to StyleParams("Club Mix", "Long, silky 16-bar blends · ~2.5 min per song", 150.0, null, null, 16, 16, 4, "entry", "start"),
         "full" to StyleParams("Full Songs", "Plays whole songs, blends each outro into the next intro", Double.POSITIVE_INFINITY, null, null, 16, 16, 8, "entry", "start"),
+        "auto" to StyleParams("Auto", "The DJ decides: every mix is a surprise, with random blends, drops, echo-outs and vocal-over-music mashups · any song can come next", 45.0, 28.0, 62.0, 4, 8, 4, "hook", "hook", auto = true),
     )
 
     fun style(s: Style): StyleParams = STYLES.getValue(s.id)
+
+    // ---------------------------------------------------------------- Auto: one random transition
+    val AUTO_MODES: List<Pair<String, Int>> = listOf(
+        "blend" to 26, "long" to 6, "drums" to 5, "mashupIn" to 20, "mashupOut" to 16, "cut-echo" to 10, "cut-reverb" to 8, "cut-filter" to 5,
+    )
+
+    fun <T> weightedPick(table: List<Pair<T, Double>>, random: Random): T {
+        var total = 0.0
+        for ((_, w) in table) total += w
+        var r = random.nextDouble() * total
+        for ((v, w) in table) { r -= w; if (r < 0) return v }
+        return table.last().first
+    }
+
+    fun rollAuto(random: Random = Random.Default): AutoRoll {
+        val mode = weightedPick(AUTO_MODES.map { it.first to it.second.toDouble() }, random)
+        val mash = mode == "mashupIn" || mode == "mashupOut"
+        val L = if (mash) (if (random.nextDouble() < 0.4) 16 else 8)
+        else if (mode == "long") 16 else if (mode == "drums") 4
+        else weightedPick(listOf(4 to 2.0, 8 to 5.0, 16 to 2.0), random)
+        val playSec = (24 + floor(random.nextDouble() * 56)).toDouble() // 24-79 s between swaps
+        val spread = max(6.0, Math.round(playSec * 0.25).toDouble())
+        val entry = if (random.nextDouble() < 0.65) "hook" else "entry"
+        val style = StyleParams("Auto", "", playSec, playSec - spread, playSec + spread, 4, L, if (L >= 8) 4 else 2, entry, "hook", auto = true)
+        return AutoRoll(mode, L, style)
+    }
 
     /** up to 10 % apart: both decks glide half-way (<=5 % each), slowly */
     const val MAX_TEMPO_DIFF = 0.10
@@ -180,7 +216,13 @@ object Planner {
     fun <T> chooseNext(curA: Analysis?, cands: List<Candidate<T>>, settings: Settings, random: Random = Random.Default): Candidate<T>? {
         if (cands.isEmpty()) return null
         val pinned = cands.filter { it.pinned }
-        if (pinned.isNotEmpty()) return pinned.minBy { it.index }
+        if (pinned.isNotEmpty()) return pinned.minBy { it.rank ?: it.index.toLong() }
+        if (style(settings.style).auto) {
+            // Auto: any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
+            // plenty of surprises, but also enough real blends and mashups
+            if (curA == null) return cands.random(random)
+            return weightedPick(cands.map { it to 0.35 + mixScore(curA, it.a, settings).total }, random)
+        }
         if (!settings.smart || curA == null) return if (settings.shuffle) cands.random(random) else cands.minBy { it.index }
         // two-step look-ahead: also value how well the candidate leads on to the rest of the set,
         // so tempo/key outliers don't get stranded and force a hard cut later
@@ -206,11 +248,12 @@ object Planner {
     const val SHUFFLE_TOP = 5
 
     /** Where the incoming track should become "the" track (the swap / drop point). kind = "blend" | "cut". */
-    fun entryBarFor(b: Analysis, style: Style, kind: String = "blend"): Int {
-        val st = style(style)
+    fun entryBarFor(b: Analysis, style: Style, kind: String = "blend"): Int = entryBarFor(b, style(style), kind)
+
+    fun entryBarFor(b: Analysis, st: StyleParams, kind: String = "blend"): Int {
         val first = b.firstMusicBar
         var e: Int = if (st.entry == "hook") b.hookBar
-        else if (kind == "cut" && style == Style.FULL) first
+        else if (kind == "cut" && st === STYLES["full"]) first
         else if (b.entryBar <= first + 40) b.entryBar else b.hookBar
         if (kind == "blend" && e - first < 4) {
             val nxt = b.sections.map { it.start }.filter { it >= first + 4 && it <= first + 16 }.minOrNull()
@@ -225,8 +268,10 @@ object Planner {
      * Choose the outgoing exit bar S (swap point). minBar = earliest legal bar.
      * urgent: NOW = "mix now" (next phrase), SKIP = next bar, any bar.
      */
-    fun chooseExitBar(a: Analysis, style: Style, startBar: Int, minBar: Int, needAfter: Int, urgent: Urgency = Urgency.NONE): Int? {
-        val st = style(style)
+    fun chooseExitBar(a: Analysis, style: Style, startBar: Int, minBar: Int, needAfter: Int, urgent: Urgency = Urgency.NONE): Int? =
+        chooseExitBar(a, style(style), startBar, minBar, needAfter, urgent)
+
+    fun chooseExitBar(a: Analysis, st: StyleParams, startBar: Int, minBar: Int, needAfter: Int, urgent: Urgency = Urgency.NONE): Int? {
         val maxBar = min(a.lastMusicBar + 1, a.nBars) - max(1, min(needAfter, 2))
         if (minBar > maxBar) return null
         var target: Int = if (urgent.truthy) minBar

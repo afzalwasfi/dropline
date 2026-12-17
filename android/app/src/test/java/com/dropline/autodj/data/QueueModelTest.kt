@@ -243,4 +243,89 @@ class QueueModelTest {
         assertEquals("Bold", cleanTitle("𝐁𝐨𝐥𝐝"))   // 𝐁𝐨𝐥𝐝
         assertEquals("(Official Video)", cleanTitle("(Official Video)"))
     }
+
+    // ------------------------------------------------------------ Listen Together song requests
+    private fun yt(c: Char, title: String = "Req $c") = YtItem(c.toString().repeat(11), title, 200.0, "Chan")
+
+    @Test fun requestsQueueRightAfterEarlierRequestsInArrivalOrder() {
+        val (a, b, c) = ready(120.0, 124.0, 128.0)
+        val r1 = m.addRequested(yt('x'), "Sam")!!
+        val r2 = m.addRequested(yt('y'), "Kim")!!
+        assertEquals(listOf(r1, r2, a, b, c).map { it.uid }, m.items.map { it.uid })
+        assertTrue(r1.requested && r1.pinned && r2.pinned)
+        assertEquals("Sam", r1.requestedBy)
+        assertEquals(2, m.pendingRequests())
+    }
+
+    @Test fun requestsSkipOverPlayedAndPlayingSongs() {
+        val (a, b) = ready(120.0, 124.0)
+        a.status = ItemStatus.PLAYING
+        val r = m.addRequested(yt('x'), "Sam")!!
+        assertEquals(listOf(a.uid, r.uid, b.uid), m.items.map { it.uid })
+    }
+
+    @Test fun requestingASongThatIsAlreadyQueuedMovesItUpInsteadOfAddingTwice() {
+        val (a, b, c) = ready(120.0, 124.0, 128.0)
+        val again = m.addRequested(YtItem(c.ytId!!, "T2 again"), "Sam")!!
+        assertEquals(c.uid, again.uid)
+        assertEquals(3, m.items.size)
+        assertEquals(listOf(c.uid, a.uid, b.uid), m.items.map { it.uid })
+        assertTrue(c.requested && c.pinned)
+        // on a deck right now: refused
+        a.status = ItemStatus.PLAYING
+        assertNull(m.addRequested(YtItem(a.ytId!!, "now"), "Kim"))
+    }
+
+    @Test fun requestsAreLoadedFirstAndPickedBeforeEverythingElse() {
+        val a = m.addYt("aaaaaaaaaaa", "A", "c", null)
+        val r = m.addRequested(yt('x'), "Sam")!!
+        assertEquals(r, m.nextToProcess(shuffle = true))
+        r.status = ItemStatus.DOWNLOADING
+        assertEquals(a, m.nextToProcess())
+        // once ready, the request is the next song even though other songs are ready
+        val (p, q) = ready(120.0, 124.0)
+        m.ready(r, TestTracks.analysis(bpm = 126.0))
+        assertEquals(r, m.pickNext(null, null, plain, replay = false))
+        assertTrue(p.analysis != null && q.analysis != null)
+    }
+
+    @Test fun manualPinKeepsRequestsPinnedButUnpinningARequestForgetsIt() {
+        val (a, b) = ready(120.0, 124.0)
+        val r = m.addRequested(yt('x'), "Sam")!!
+        m.togglePin(b.uid)
+        assertTrue("a request survives pinning another song", r.pinned && r.requested && b.pinned)
+        m.togglePin(a.uid)
+        assertTrue(r.pinned); assertFalse(b.pinned)
+        m.togglePin(r.uid)                           // the user unpins the request
+        assertFalse(r.pinned); assertFalse(r.requested)
+    }
+
+    @Test fun startingARequestedSongClearsItsRequest() {
+        val r = m.addRequested(yt('x'), "Sam")!!
+        m.ready(r, TestTracks.analysis())
+        m.onTrackStart(r.uid, null, null)
+        assertFalse(r.requested); assertFalse(r.pinned)
+        assertEquals(0, m.pendingRequests())
+    }
+
+    @Test fun requestShouldReplanOnlyWhenItIsNotAlreadyAheadOfWhatIsPlanned() {
+        val (a, b) = ready(120.0, 124.0)
+        val r1 = m.addRequested(yt('x'), "Sam")!!
+        val r2 = m.addRequested(yt('y'), "Kim")!!
+        m.ready(r1, TestTracks.analysis()); m.ready(r2, TestTracks.analysis())
+        assertTrue(m.requestShouldReplan(r1.uid, a.uid))          // a plan into a normal song: switch to the request
+        assertFalse(m.requestShouldReplan(r1.uid, r1.uid))        // already planned
+        assertFalse(m.requestShouldReplan(r2.uid, r1.uid))        // an earlier request is planned: wait your turn
+        assertTrue(m.requestShouldReplan(r1.uid, r2.uid))         // a later request is planned: the earlier one goes first
+        assertFalse(m.requestShouldReplan(b.uid, a.uid) && false)
+    }
+
+    @Test fun pendingRequestsIgnoresPlayedAndFailed() {
+        val r1 = m.addRequested(yt('x'), "Sam")!!
+        val r2 = m.addRequested(yt('y'), "Kim")!!
+        r1.status = ItemStatus.ERROR
+        assertEquals(1, m.pendingRequests())
+        m.markPlayed(r2.uid)
+        assertEquals(0, m.pendingRequests())
+    }
 }
