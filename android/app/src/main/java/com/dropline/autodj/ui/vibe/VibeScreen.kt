@@ -48,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,7 +95,7 @@ fun VibeScreen(
     onOption: (smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
-    versionName: String = "2.0",
+    versionName: String = "",
 ) {
     val haptic = rememberHaptic()
     Column(
@@ -128,7 +129,10 @@ fun VibeScreen(
             Spacer(Modifier.height(24.dp))
             MixLog(state.log)
             Spacer(Modifier.height(24.dp))
-            About(versionName)
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            // the real installed version (a hard-coded default went stale: it said 2.0 for several releases)
+            val shown = remember(versionName) { versionName.ifBlank { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() } }
+            About(shown)
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -243,7 +247,7 @@ private fun About(versionName: String) {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text("DropLine Auto DJ", style = MaterialTheme.typography.titleSmall)
-                Text("Version $versionName · mixes on-device, no account", style = MaterialTheme.typography.bodySmall, color = DL.Dim)
+                Text((if (versionName.isBlank()) "" else "Version $versionName · ") + "Mixes on-device, no account", style = MaterialTheme.typography.bodySmall, color = DL.Dim)
             }
         }
         HorizontalDivider(color = DL.Line)

@@ -115,6 +115,7 @@ class QueueModel(
         if (existing != null && (existing.status == ItemStatus.PLAYING || existing.status == ItemStatus.NEXT && existing.requested)) return null
         val it = existing ?: Item(uidSeq++, Kind.YT, e.title, e.channel, ytId = e.id, duration = e.duration)
         if (existing != null) items.remove(existing)
+        if (it.status == ItemStatus.ERROR) it.status = ItemStatus.QUEUED // a request is a fresh try for a song that failed before
         it.requested = true; it.pinned = true; it.requestedBy = by
         val lastReq = items.indexOfLast { o -> o.requested && !o.played }
         val at = if (lastReq >= 0) lastReq + 1

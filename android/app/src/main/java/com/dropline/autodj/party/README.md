@@ -12,6 +12,7 @@ Interoperable with the web version (`web/party.js`, `web/listen.html`) in both d
 | `HiFi.kt` | port of `hiFi(sdp)` (Opus stereo, 256 kbit/s, FEC, VBR) |
 | `PartyAudio.kt`, `PcmRing.kt` | libwebrtc factory/ADM; engine PCM -> ring -> WebRTC capture without the microphone |
 | `PartyCodes.kt`, `PartyMessages.kt` | codes (`makeCode`/`normCode`), ids (`dropline-live-CODE`), share URL, message shapes |
+| `PartyChat.kt` | chat + song-request rules (`PartyChat`) and the host's chat room (`HostChatRoom`) |
 
 Key decisions
 - **libwebrtc**: `io.github.webrtc-sdk:android` (LiveKit's maintained build). Its `JavaAudioDeviceModule`
@@ -78,6 +79,9 @@ rate limits, request validation and the host's chat room) live in `PartyChat.kt`
   last 50 lines (`chathist`), and advertises `chat`, `requests` and `hostName` in every `meta`. A validated request goes to the
   `RequestHandler` that `DropLineControllerImpl` installs: it searches YouTube by name (plain text only), queues the song as the
   next one (`Item.requested`, ahead of the other songs, arrival order) and re-plans the mix once it is analysed.
+  Differences from the web host: no listener cap and no `hello` throttle, no limit of 2 searches at once (the 15 limit also counts
+  searches in flight, and the controller re-checks it against the requests waiting in the queue), names are compared ignoring case only
+  (no look-alike check), any query containing `youtu` is refused, one `reqack` per request (the result), and 100 chat lines are kept in memory.
 * **Listener** (`PartyManager.ListenerSession`): says its name in `hello`, shows the chat / request box only when the host's `meta`
   has `chat:true` / `requests:true`, and treats everything it receives as untrusted (re-sanitised, de-duplicated by id).
 * UI state is in `PartyUi` (`chat`, `chatAvailable`, `requestsAvailable`, `userName`, `hostName`, `requestStatus`); the screens are

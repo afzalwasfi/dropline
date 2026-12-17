@@ -176,15 +176,22 @@ class SearchOnlyResultTests(unittest.TestCase):
         out, _ = run_search("q", {"entries": entries})
         self.assertEqual(out, [])
 
-    def test_too_long_filtered(self):
+    def test_too_long_for_a_request_filtered(self):
+        # a stranger's request must be a song: longer than REQUEST_MAX_SECONDS (even if under MAX_SECONDS) is refused
+        out, _ = run_search("q", {"entries": [entry(1, duration=server.REQUEST_MAX_SECONDS + 1)]})
+        self.assertEqual(out, [])
         out, _ = run_search("q", {"entries": [entry(1, duration=server.MAX_SECONDS + 1)]})
         self.assertEqual(out, [])
 
-    def test_duration_at_limit_and_unknown_kept(self):
-        out, _ = run_search("q", {"entries": [entry(1, duration=server.MAX_SECONDS)]})
+    def test_duration_at_limit_kept_unknown_or_live_refused(self):
+        out, _ = run_search("q", {"entries": [entry(1, duration=server.REQUEST_MAX_SECONDS)]})
         self.assertEqual(len(out), 1)
+        # live streams have no duration and would hold a download slot forever
         out, _ = run_search("q", {"entries": [entry(1, duration=None)]})
-        self.assertEqual(len(out), 1)
+        self.assertEqual(out, [])
+        e = entry(1); e["live_status"] = "is_live"
+        out, _ = run_search("q", {"entries": [e]})
+        self.assertEqual(out, [])
 
     def test_first_rejected_falls_through_to_next_valid(self):
         entries = [entry(1, id="bad"), entry(2, duration=99999), entry(3), entry(4)]
