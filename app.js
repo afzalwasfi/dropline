@@ -158,8 +158,9 @@ async function processItem(it) {
       it.status = 'queued'; it.retryAt = Date.now() + 5000 * 2 ** it.fails;
       setTimeout(pump, 5000 * 2 ** it.fails + 50);
     } else {
-      it.status = 'error';
+      it.status = 'error'; it.pinned = false;
       log(`Skipped “${esc(cleanTitle(it.title))}”: ${esc(it.error.slice(0, 140))}`, 'err');
+      if (it.requestedBy && party) { party.say({ sys: true, text: `⚠ “${cleanTitle(it.title)}” (requested by ${it.requestedBy}) couldn't be loaded` }); it.requestedBy = null; }
     }
   }
   renderQueue();
@@ -177,7 +178,7 @@ function engineHooks() {
         const it = prefetch.pick.item;
         const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
         prefetch = null;
-        if (it.status === 'ready' && !it.played && !busy.has(it) && !(it.retryAt > Date.now()) && it.avoidAfter !== curItem && !items.some((i) => i.pinned && i !== it)) return { item: it, a: it.a };
+        if (it.status === 'ready' && !it.played && !busy.has(it) && !(it.retryAt > Date.now()) && it.avoidAfter !== curItem && !items.some((i) => i.pinned && i.status === 'ready' && !i.played && i !== it)) return { item: it, a: it.a };
       }
       return hooks.choose(curItem);
     },
@@ -234,13 +235,14 @@ function engineHooks() {
         }, 300);
         const amb = $('#ambient');
         if (it.ytId) { amb.style.backgroundImage = `url(https://i.ytimg.com/vi/${it.ytId}/hqdefault.jpg)`; amb.classList.add('on'); } else amb.classList.remove('on');
-        it.status = 'playing'; it.pinned = false;
+        it.status = 'playing'; it.pinned = false; it.requestedBy = null;
         if (d.prev) { d.prev.status = 'played'; d.prev.played = true; d.prev.playedAt = Date.now(); }
         log(`▶ <b>${esc(cleanTitle(it.title))}</b>` + (d.plan ? ` <span style="color:var(--dim)">· ${esc(d.plan.label)}</span>` : ''));
       } else if (type === 'loadslow') {
         log(`“${esc(cleanTitle(d.item.title))}” is taking long to download — trying again shortly`);
       } else if (type === 'trackend') {
         d.item.status = 'played'; d.item.played = true; d.item.playedAt = Date.now();
+        decodedCache.delete(d.item.uid); // a finished song's decoded audio (~100 MB) is not needed again soon
       } else if (type === 'plan') {
         const p = d;
         p.readyAtPlan = new Set(items.filter((i) => i.status === 'ready' && i.a)); // shuffle: only songs ready later can re-plan
@@ -735,14 +737,14 @@ window.addEventListener('beforeunload', () => { if (party) party.stop(); });
 // ---------------------------------------------------------------- Listen Together: chat + song requests (host side)
 function hostName() { return cleanName(localStorage.getItem('dropline.name')) || 'Host'; }
 const pinRank = (i) => (i.requestedBy ? i.requestedAt : -1); // the host's own "play next" beats requests, requests keep arrival order
-const pendingRequests = () => items.filter((i) => i.requestedBy && !i.played && i.status !== 'error').length;
+const pendingRequests = () => items.filter((i) => i.requestedBy && !i.played && i.status !== 'error' && i.status !== 'playing').length;
 // once a requested song is ready, a mix that was already planned with another song is re-planned so the request really is next
 function nudgeRequest(it) {
-  if (!it.requestedBy || it.status !== 'ready' || !engine || !engine.plan || engine.plan.swapped || engine.plan.incoming.item === it) return;
+  if (!it.requestedBy || it.status !== 'ready' || !items.includes(it) || !engine || !engine.plan || engine.plan.swapped || engine.plan.incoming.item === it) return;
   if (!items.some((i) => i.pinned && i.status === 'ready' && i.requestedBy && !i.played && pinRank(i) < pinRank(it))) engine.replan();
 }
 async function addRequest(q, from) {
-  const r = await fetch('/api/resolve?mode=search&q=' + encodeURIComponent(q));
+  const r = await fetch('/api/resolve?mode=search&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined });
   const j = await r.json();
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
   const e = j.items && j.items[0];
@@ -753,6 +755,7 @@ async function addRequest(q, from) {
   if (it && (engine && engine.decks.some((d) => d.item === it))) return { ok: false, msg: `“${title}” is playing right now` };
   if (!it) { it = addItem({ kind: 'yt', ytId: e.id, title: e.title, channel: e.channel, duration: e.duration, key: `yt:${e.id}` }); }
   else if (it.played) { it.played = false; if (it.status === 'played') it.status = it.a ? 'ready' : 'queued'; }
+  if (it.status === 'error') { it.status = 'queued'; it.fails = 0; it.retryAt = 0; } // a request is a fresh try for a song that failed before
   it.requestedBy = from; it.requestedAt = Date.now(); it.pinned = true;
   log(`🎵 <b>${esc(from)}</b> requested <b>${esc(title)}</b>`);
   saveQueue(); renderQueue(); pump(); nudgeRequest(it);

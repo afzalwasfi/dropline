@@ -153,7 +153,7 @@
           <label class="sw"><input type="checkbox" id="optRequests"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Song requests<small>listeners type a song name; it downloads here and plays next</small></span></label>
         </div>
         <div class="chatlist" id="chatList" role="log" aria-relevant="additions" aria-label="Chat"></div>
-        <form class="chatform" id="chatForm" autocomplete="off"><input id="chatInput" maxlength="300" placeholder="Say something to the party…" aria-label="Chat message"><button class="btn small primary" type="submit">Send</button></form>
+        <form class="chatform" id="chatForm" autocomplete="off"><input id="chatInput" enterkeyhint="send" maxlength="300" placeholder="Say something to the party…" aria-label="Chat message"><button class="btn small primary" type="submit">Send</button></form>
       </div>
       <div class="panel log">
         <h2>Mix log</h2>
@@ -164,7 +164,7 @@
 </main>
 <div class="modal" id="partyModal" hidden>
   <div class="modal-card">
-    <button class="modal-x" id="partyClose" title="Close">✕</button>
+    <button class="modal-x" id="partyClose" title="Close" aria-label="Close">✕</button>
     <h3><svg class="ic"><use href="#i-users"/></svg> Listen Together</h3>
     <div class="ptabs"><button data-t="host" class="on">Host this mix</button><button data-t="join">Join a party</button></div>
     <div class="ppane" data-p="host">
@@ -176,14 +176,14 @@
       <div id="partyLive" hidden>
         <div class="plabel">Party code</div>
         <div class="pcode" id="partyCode">------</div>
-        <div class="plink"><input id="partyLink" readonly><button class="btn small" id="partyCopy">Copy link</button></div>
+        <div class="plink"><input id="partyLink" readonly aria-label="Party link"><button class="btn small" id="partyCopy">Copy link</button></div>
         <div class="pcount"><span class="pdot"></span><b id="partyCount">0</b>&nbsp;listening</div>
         <button class="btn small ghost" id="partyStop">End session</button>
       </div>
     </div>
     <div class="ppane" data-p="join" hidden>
       <p class="pdesc">Enter the 6-character code from the host.</p>
-      <div class="joinrow"><input id="joinCode" maxlength="7" placeholder="ABC123" class="codein" autocomplete="off"><button class="btn primary" id="joinGo">Join</button></div>
+      <div class="joinrow"><input id="joinCode" aria-label="Party code" enterkeyhint="go" maxlength="7" placeholder="ABC123" class="codein" autocomplete="off"><button class="btn primary" id="joinGo">Join</button></div>
     </div>
   </div>
 </div>

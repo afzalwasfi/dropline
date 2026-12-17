@@ -83,12 +83,15 @@ export class PartyHost {
     conn.on('open', () => {
       conn.on('data', (msg) => this.onMsg(conn, msg));
     });
-    conn.on('close', () => this.drop(conn.peer));
-    conn.on('error', () => this.drop(conn.peer));
+    // a stale connection closing late must not delete the node that has since reconnected on a new one
+    const gone = () => { const n = this.nodes.get(conn.peer); if (!n || n.conn === conn) this.drop(conn.peer); };
+    conn.on('close', gone);
+    conn.on('error', gone);
   }
   onMsg(conn, msg) {
-    if (!msg || typeof msg !== 'object') return;
+    if (this.closed || !msg || typeof msg !== 'object') return;
     const id = conn.peer;
+    if (typeof id !== 'string' || id === 'host') return; // 'host' is the tree's name for the PC itself
     if (msg.type === 'hello') {
       const known = this.nodes.get(id), now = Date.now();
       if (!known && this.nodes.size >= MAX_NODES) { try { conn.close(); } catch { /* */ } return; }
@@ -100,7 +103,7 @@ export class PartyHost {
     else if (msg.type === 'request') this.onRequestMsg(id, msg.q);
     else if (msg.type === 'playing') { const n = this.nodes.get(id); if (n) n.ok = true; }
     else if (msg.type === 'feedfail') { const n = this.nodes.get(msg.child); if (n && n.parent === id) this.assign(msg.child, n.conn, id); } // only a child's own parent may report it
-    else if (msg.type === 'children') { const n = this.nodes.get(id); if (n) n.reported = msg.n; }
+    else if (msg.type === 'children') { const n = this.nodes.get(id); if (n && Number.isInteger(msg.n) && msg.n >= 0 && msg.n < 100) n.reported = msg.n; }
   }
   isDescendant(nodeId, ofId) { // is nodeId inside ofId's subtree?
     let cur = this.nodes.get(nodeId), guard = 0;
@@ -193,6 +196,7 @@ export class PartyHost {
     ack(true, `Looking for “${c.q}”…`);
     try {
       const r = await this.opts.onRequest(c.q, n.name);
+      if (this.closed) return;
       if (!this.nodes.get(id) && !r.ok) return;
       ack(!!r.ok, r.msg || (r.ok ? 'Added to the queue' : 'Could not add that'));
       if (r.ok) this.say({ sys: true, text: `🎵 ${n.name} requested “${r.title || c.q}”` });
@@ -282,6 +286,7 @@ export class PartyListener {
     } else this.onStatus('unreachable', 'Could not reach the host. A VPN or a strict network on either side can block the connection. Turn off any VPN on both devices, or try another network, then join again.');
   }
   hello() {
+    if (this.closed || this.ended) return; // a late timer must not revive a listener that already left
     try { this.hostConn.send({ type: 'hello', name: this.name }); } catch { /* */ }
     clearTimeout(this.watchdog);
     this.watchdog = setTimeout(() => { if (!this.gotStream) this.hello(); }, 12000);

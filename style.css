@@ -1,5 +1,6 @@
 /* DropLine — dark club UI. Tokens first; components below. */
 :root {
+  --a-d: #c72374; --acc-d: #8b53c7; /* darker stops: white text on them is 5:1 */
   --bg: #07070c; --bg2: #0d0d16; --panel: #11111c; --panel2: #161624; --line: #24243a; --line2: #33334f;
   --text: #f1f0ff; --dim: #9a99b8; --faint: #6e6d8c;
   --a: #ff2d95; --b: #19e3ff; --acc: #b26bff; --ok: #3dffa8; --warn: #ffb84d; --err: #ff5a6e;
@@ -42,7 +43,7 @@ h2 { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: v
 .tbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); transition: background .2s var(--ease), border-color .2s, transform .12s var(--ease), box-shadow .2s; white-space: nowrap; font-weight: 600; }
 .tbtn:hover { border-color: var(--line2); background: var(--panel2); }
 .tbtn:active { transform: scale(.96); }
-.tbtn.play { background: linear-gradient(120deg, var(--a), var(--acc)); border: 0; color: #fff; padding: 0 22px 0 18px; box-shadow: 0 8px 26px #ff2d9555; }
+.tbtn.play { background: linear-gradient(120deg, var(--a-d), var(--acc-d)); border: 0; color: #fff; padding: 0 22px 0 18px; box-shadow: 0 8px 26px #ff2d9555; }
 .tbtn.play:hover { filter: brightness(1.08); }
 .tbtn.play.on { background: linear-gradient(120deg, #2a2a40, #20203a); box-shadow: none; border: 1px solid var(--line2); }
 .party-btn.live { border-color: var(--ok); color: var(--ok); box-shadow: 0 0 18px #3dffa833; }
@@ -51,7 +52,7 @@ h2 { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: v
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); background: var(--panel); padding: 10px 18px; min-height: 44px; border-radius: 999px; transition: .2s var(--ease); white-space: nowrap; font-weight: 600; }
 .btn:hover { border-color: var(--line2); background: var(--panel2); }
-.btn.primary { background: linear-gradient(120deg, var(--a), var(--acc)); border: 0; color: #fff; box-shadow: 0 6px 24px #ff2d9544; }
+.btn.primary { background: linear-gradient(120deg, var(--a-d), var(--acc-d)); border: 0; color: #fff; box-shadow: 0 6px 24px #ff2d9544; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.small { padding: 6px 14px; min-height: 34px; font-size: 13px; }
 .btn.ghost { background: transparent; }
@@ -270,3 +271,5 @@ textarea:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px 
 .styles button.wide small { white-space: normal; }
 .chatlist:empty::before { content: "No messages yet. Say hi!"; color: var(--dim); font-style: italic; }
 @media (max-width: 760px) { .chatname input, .chatform input { font-size: 16px; min-height: 44px; } .chatform .btn { min-height: 44px; } }
+::placeholder { color: var(--dim); opacity: 1; }
+@media (max-width: 760px) { #links, #partyLink, #joinCode { font-size: 16px; } }
