@@ -25,12 +25,14 @@ except ImportError:  # pragma: no cover
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # DROPLINE_WEB / DROPLINE_CACHE override the paths (used by the Android app).
 WEB = os.path.abspath(os.environ.get("DROPLINE_WEB") or os.path.join(ROOT, "web"))
+WEB_REAL = os.path.normcase(os.path.realpath(WEB))
 CACHE = os.path.abspath(os.environ.get("DROPLINE_CACHE") or os.path.join(ROOT, "cache"))
 os.makedirs(CACHE, exist_ok=True)
 
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")  # always use .fullmatch ($ would let a trailing newline through)
 AUDIO_EXTS = (".webm", ".m4a", ".opus", ".mp3", ".ogg", ".mp4")
 MAX_SECONDS = 20 * 60  # skip DJ mixes / hour-long videos
+REQUEST_MAX_SECONDS = 12 * 60  # a stranger's request: a song, not a mix, and never a live stream (no duration)
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -74,7 +76,7 @@ class _QuietLogger:
 
 def _entry(e):
     vid = e.get("id")
-    if not vid or not ID_RE.match(str(vid)):
+    if not vid or not ID_RE.fullmatch(str(vid)):
         return None
     title = e.get("title") or vid
     if title in ("[Private video]", "[Deleted video]"):
@@ -103,9 +105,10 @@ def resolve(query, search_only=False):
         with _ydl({"extract_flat": "in_playlist", "skip_download": True, "noplaylist": True}) as ydl:
             info = ydl.extract_info("ytsearch1:" + query, download=False)
         out = []
-        for e in (info.get("entries") or []):
+        for e in ((info or {}).get("entries") or []):
             it = _entry(e) if e else None
-            if it:
+            # live streams have no duration and would hold a download slot forever
+            if it and it["duration"] and it["duration"] <= REQUEST_MAX_SECONDS and e.get("live_status") not in ("is_live", "is_upcoming"):
                 out.append(it)
         return out[:1]
     is_url = query.startswith("http://") or query.startswith("https://") or "youtu" in query
@@ -174,6 +177,8 @@ def download(vid):
                 "outtmpl": os.path.join(CACHE, "%(id)s.%(ext)s"),
                 "noplaylist": True,
                 "overwrites": False,
+                # never a live stream (it would hold a download slot for ever) and never a mix-length video
+                "match_filter": yt_dlp.utils.match_filter_func("!is_live & duration <=? %d" % MAX_SECONDS),
             }
             with _ydl(opts) as ydl:
                 ydl.download(["https://www.youtube.com/watch?v=" + vid])
@@ -184,6 +189,15 @@ def download(vid):
 
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+_resolve_sema = threading.BoundedSemaphore(4)  # searches at once: every one is a YouTube round trip
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128                      # the default backlog of 5 refused bursts of searches
+    allow_reuse_address = (os.name != "nt")       # on Windows SO_REUSEADDR would let another process share the port
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(size))
-        if path.startswith(WEB):
+        if os.path.normcase(os.path.realpath(path)).startswith(WEB_REAL + os.sep):
             self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         with open(path, "rb") as f:
@@ -271,11 +285,16 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/resolve":
                 if not yt_dlp:
                     return self._json({"error": "yt-dlp is not installed (pip install yt-dlp)"}, 500)
-                items = resolve((q.get("q") or [""])[0], search_only=(q.get("mode") or [""])[0] == "search")
+                if not _resolve_sema.acquire(timeout=30):
+                    return self._json({"error": "busy, try again"}, 429)
+                try:
+                    items = resolve((q.get("q") or [""])[0], search_only=(q.get("mode") or [""])[0] == "search")
+                finally:
+                    _resolve_sema.release()
                 return self._json({"items": items})
             if u.path == "/api/audio":
                 vid = (q.get("id") or [""])[0]
-                if not ID_RE.match(vid):
+                if not ID_RE.fullmatch(vid):
                     return self._json({"error": "bad id"}, 400)
                 if not yt_dlp and not cached_file(vid):
                     return self._json({"error": "yt-dlp is not installed"}, 500)
@@ -286,8 +305,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(p, ctype)
             # static files
             rel = u.path.lstrip("/") or "index.html"
-            path = os.path.normpath(os.path.join(WEB, rel))
-            if not path.startswith(WEB) or not os.path.isfile(path):
+            if any(c in rel for c in ':\\\x00'):  # alternate data streams, backslash traversal, drive letters, UNC
+                return self._json({"error": "not found"}, 404)
+            path = os.path.realpath(os.path.join(WEB, rel))
+            if not os.path.normcase(path).startswith(WEB_REAL + os.sep) or not os.path.isfile(path):
                 return self._json({"error": "not found"}, 404)
             ctype = None
             if path.endswith(".js"):
@@ -341,7 +362,7 @@ def free_port(start):
 def main():
     prune_cache()
     port = free_port(int(os.environ.get("DROPLINE_PORT", "8765")))
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = Server(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
     print(f"\n  DropLine auto-DJ running at {url}\n  (close this window to stop)\n")
@@ -365,7 +386,7 @@ def start_background(port=8765):
             return _bg_port
         prune_cache()
         p = free_port(int(port))
-        httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+        httpd = Server(("127.0.0.1", p), Handler)
         httpd.daemon_threads = True
         threading.Thread(target=httpd.serve_forever, name="dropline-http", daemon=True).start()
         _bg_port = p

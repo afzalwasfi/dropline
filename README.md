@@ -34,7 +34,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
 | 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |
 | 🎲 **Auto vibe** | Let the DJ decide. Every transition is a random surprise: a blend, a drop with an echo, reverb or filter, or a **mashup** with one song's vocal band over another song's bass and drums |
-| 👥 **Listen Together** | Start a session and share a 6-character code. Any number of friends hear your live mix in sync from any phone or browser, with nothing to install |
+| 👥 **Listen Together** | Start a session and share a 6-character code. Up to 60 friends at once hear your live mix in sync from any phone or browser, with nothing to install |
 | 💬 **Party chat and song requests** | Everyone in a session picks a username and chats. Listeners type a song name, the host's PC downloads it, and it becomes the next song, mixed in with the host's current vibe |
 | 📱 **Native Android app** | Kotlin + Jetpack Compose with its own audio engine: lock-screen and headset controls, keeps playing with the screen off. No WebView |
 | 🌙 **Runs unattended** | Every transition is scheduled on the audio clock, so it stays tight in a background tab or with the phone screen off |
@@ -78,7 +78,7 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 | **Full Songs** | Whole songs | Each outro blended into the next intro |
 | **Auto** | Random, 24–79 s per song | The DJ rolls every transition: normal and long blends, drums-only blends, echo / reverb / filter drops, and vocal-over-music mashups. Any song can come next |
 
-**How Auto mashups work.** DropLine has no stem separation, so a mashup uses the same three-band DJ isolator as the normal blends: the "vocal" is the middle band (200 Hz to 4 kHz, where the singer sits, along with guitars and synths), and the "music" is the bass and drums plus the highs. *New vocal over the current music* brings in the next song's middle band while the current song's middle band is cut; the bass swaps a few bars later. *Current vocal over the new music* does it the other way round. Mashups only happen when the two songs are in tempo range and in compatible keys, so they never put a vocal over a clashing bed; otherwise Auto picks another kind of transition. It's an EQ trick, not true vocal isolation, so it sounds best on songs with a clear vocal.
+**How Auto mashups work.** DropLine has no stem separation, so a mashup uses the same three-band DJ isolator as the normal blends: the "vocal" is the middle band (220 Hz to 4 kHz, where the singer sits, along with guitars and synths), and the "music" is the bass and drums plus the highs. *New vocal over the current music* brings in the next song's middle band while the current song's middle band is cut; the bass swaps a few bars later. *Current vocal over the new music* does it the other way round. Mashups only happen when the two songs are in tempo range and in compatible keys, so they never put a vocal over a clashing bed; otherwise Auto picks another kind of transition. It's an EQ trick, not true vocal isolation, so it sounds best on songs with a clear vocal.
 
 ## 👥 Listen Together
 
@@ -90,8 +90,8 @@ The host streams the finished mix itself (stereo Opus at 256 kbps) over WebRTC, 
 
 ### Chat and song requests
 
-- **Chat:** once a session is live, the host sees a **Party chat** panel and every listener sees a chat box under the player. Everyone chooses a username (listeners on the join screen, the host in the panel). Names are cleaned and made unique by the host. Messages are rate-limited, and the last 50 are shown to people who join late.
-- **Song requests:** listeners type a **song name** (not a link) into *Request a song*. The host's PC searches YouTube, downloads it with the normal pipeline and plays it next, in the order requests arrived, using whatever vibe the host has set. The host can switch requests off with the **Song requests** switch. Links and playlists are refused, each listener gets one request every 8 seconds, and at most 15 requests can be waiting.
+- **Chat:** once a session is live, the host sees a **Party chat** panel and every listener sees a chat box under the player. Everyone chooses a username (listeners on the join screen, the host in the panel). Names (up to 20 characters) are cleaned and made unique by the host. Messages (up to 300 characters) are rate-limited to 3 at once, then one every 0.7 seconds, and the last 50 are shown to people who join late.
+- **Song requests:** listeners type a **song name** (not a link) into *Request a song*. The host's PC searches YouTube, downloads it with the normal pipeline and plays it next, in the order requests arrived, using whatever vibe the host has set. The host can switch requests off with the **Song requests** switch. Requests are 2 to 120 characters. Links and playlists are refused, each listener gets one request every 8 seconds, at most 15 requests can be waiting, and the PC host looks up at most 2 songs at the same time.
 - The message format is in [`docs/listen-together-chat.md`](docs/listen-together-chat.md). A new listener page also works against an older host: the chat and request boxes only appear when the host says it supports them.
 
 > Connections are set up through the free public [PeerJS](https://peerjs.com/) server. Audio goes peer-to-peer. Very strict networks (some corporate or school Wi-Fi) can block peer-to-peer connections.
