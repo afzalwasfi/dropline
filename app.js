@@ -2,6 +2,7 @@ import { Engine } from './engine.js';
 import { analyzeBytes, cacheGet, cachePut, ANALYSIS_VERSION } from './analysis.js';
 import { STYLES, chooseNext, barTime, mixScore } from './planner.js';
 import { PartyHost, PUBLIC_LISTEN_URL, normCode } from './party.js';
+import { cleanName } from './chat.js';
 
 // ---------------------------------------------------------------- state
 const $ = (s, r = document) => r.querySelector(s);
@@ -9,6 +10,7 @@ const items = [];
 let uidSeq = 1;
 let engine = null;
 const settings = Object.assign({ style: 'hooks', smart: true, shuffle: true, harmonic: true, fx: true, replay: true, volume: 0.9 }, JSON.parse(localStorage.getItem('dropline.settings') || '{}'));
+if (!STYLES[settings.style]) settings.style = 'hooks'; // a saved style that no longer exists
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|webm|aif|aiff|wma)$/i;
 
 function saveSettings() { localStorage.setItem('dropline.settings', JSON.stringify(settings)); }
@@ -120,10 +122,11 @@ function pump() {
     const queued = items.filter((i) => i.status === 'queued' && !(i.retryAt > Date.now()));
     if (!queued.length) break;
     // shuffle: load songs in random order, so a long playlist isn't only ready from the top down
-    const it = settings.shuffle ? queued[Math.floor(Math.random() * queued.length)] : queued[0];
+    // requests from the party jump the line; otherwise shuffle loads in random order
+    const it = queued.find((i) => i.requestedBy) || (settings.shuffle ? queued[Math.floor(Math.random() * queued.length)] : queued[0]);
     active++;
     it.status = 'checking';
-    processItem(it).finally(() => { active--; pump(); renderQueue(); });
+    processItem(it).finally(() => { active--; nudgeRequest(it); pump(); renderQueue(); });
   }
 }
 async function getBytes(it) {
@@ -180,7 +183,7 @@ function engineHooks() {
     },
     choose(curItem) {
       const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
-      let cands = items.map((item, index) => ({ item, a: item.a, index, pinned: item.pinned }))
+      let cands = items.map((item, index) => ({ item, a: item.a, index, pinned: item.pinned, rank: pinRank(item) }))
         .filter((c) => c.item.status === 'ready' && !c.item.played && c.item !== curItem && !busy.has(c.item) && !(c.item.retryAt > Date.now()) && !(curItem && c.item.avoidAfter === curItem));
       if (!cands.length && settings.replay) {
         const playable = items.filter((i) => i.a && i.status !== 'error' && i !== curItem && !busy.has(i));
@@ -196,7 +199,7 @@ function engineHooks() {
       return pick ? { item: pick.item, a: pick.item.a } : null;
     },
     shouldReplan(plan) {
-      if (!settings.smart || plan.incoming.item.pinned || plan.outgoing.replanned) return false;
+      if (!settings.smart || STYLES[settings.style].auto || plan.incoming.item.pinned || plan.outgoing.replanned) return false; // Auto picks at random: nothing to improve
       const cur = plan.outgoing;
       const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
       const sc = (i) => mixScore(cur.a, i.a, settings).total - items.indexOf(i) * (settings.shuffle ? 0 : 0.004); // same scoring as chooseNext
@@ -287,7 +290,7 @@ function doRenderQueue() {
     return `<div class="qi ${cls}" data-uid="${i.uid}">
       <div class="thumb" ${thumb}>${thumb ? '' : '<svg class="ic"><use href="#i-note"/></svg>'}</div>
       <div class="qmeta"><div class="qt" title="${esc(i.title)}">${esc(cleanTitle(i.title))}</div>
-        <div class="qs">${statusChip(i)}${meta}${fit}<span>${esc(i.channel || '')}</span></div></div>
+        <div class="qs">${statusChip(i)}${i.requestedBy && !i.played ? `<span class="chip req" title="requested by a listener">🎵 ${esc(i.requestedBy)}</span>` : ''}${meta}${fit}<span>${esc(i.channel || '')}</span></div></div>
       <div class="qdur">${i.duration ? fmt(i.duration) : ''}</div>
       <div class="qact"><button data-act="pin" class="${i.pinned ? 'pinned' : ''}" title="Play next" aria-label="Play next"><svg class="ic"><use href="#i-pin"/></svg></button><button data-act="del" title="Remove" aria-label="Remove"><svg class="ic"><use href="#i-x"/></svg></button></div>
     </div>`;
@@ -305,7 +308,7 @@ $('#qlist').addEventListener('click', (e) => {
     items.splice(items.indexOf(it), 1);
   } else if (b.dataset.act === 'pin') {
     const was = it.pinned;
-    for (const i of items) i.pinned = false;
+    for (const i of items) if (!i.requestedBy || i.played) i.pinned = false; // party requests keep their place in line
     it.pinned = !was;
     if (it.pinned && it.played) { it.played = false; if (it.status === 'played') it.status = 'ready'; }
     if (it.pinned && engine && engine.plan && engine.plan.incoming.item !== it) engine.replan();
@@ -376,7 +379,7 @@ document.addEventListener('keydown', (e) => {
 });
 // style + toggles
 function renderSettings() {
-  for (const b of document.querySelectorAll('#styleSeg button')) b.classList.toggle('on', b.dataset.style === settings.style);
+  for (const b of document.querySelectorAll('#styleSeg button')) { const on = b.dataset.style === settings.style; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('#styleDesc').textContent = STYLES[settings.style].desc;
   $('#optSmart').checked = settings.smart; $('#optShuffle').checked = settings.shuffle; $('#optHarmonic').checked = settings.harmonic; $('#optFx').checked = settings.fx; $('#optReplay').checked = settings.replay;
 }
@@ -669,6 +672,7 @@ function pushPartyMeta() { if (party && party.code) party.setMeta(partyMeta()); 
 function renderParty() {
   const live = !!(party && party.code && !party.closed);
   $('#partyIdle').hidden = live; $('#partyLive').hidden = !live;
+  $('#chatPanel').hidden = !live;
   const b = $('#btnParty');
   b.classList.toggle('live', live);
   b.innerHTML = `<svg class="ic"><use href="#i-users"/></svg><span>${live ? `LIVE · ${party.count}` : 'Listen Together'}</span>`;
@@ -693,10 +697,14 @@ $('#partyStart').addEventListener('click', async () => {
   const btn = $('#partyStart'); btn.disabled = true; btn.textContent = 'Starting…';
   try {
     if (!engine) await togglePlay();
-    party = new PartyHost(engine.getBroadcastStream(), () => renderParty());
+    party = new PartyHost(engine.getBroadcastStream(), () => renderParty(), {
+      hostName: hostName(), allowRequests: $('#optRequests').checked,
+      onChat: addChatLine, onRequest: addRequest, pendingRequests,
+    });
     await party.start();
     pushPartyMeta();
     log(`👥 Listen Together started — code <b>${party.code}</b>`);
+    resetChat();
   } catch (e) {
     party = null;
     $('#partyErr').textContent = 'Could not start: ' + (e && (e.message || e.type) || e) + '. Check your internet connection.';
@@ -705,6 +713,8 @@ $('#partyStart').addEventListener('click', async () => {
   renderParty();
 });
 $('#partyStop').addEventListener('click', () => { if (party) { party.stop(); log('👥 Listen Together ended'); } party = null; renderParty(); });
+$('#optRequests').checked = localStorage.getItem('dropline.allowRequests') !== '0';
+$('#optRequests').addEventListener('change', (e) => { localStorage.setItem('dropline.allowRequests', e.target.checked ? '1' : '0'); if (party) party.setAllowRequests(e.target.checked); });
 $('#partyCopy').addEventListener('click', async () => {
   const v = $('#partyLink').value;
   try { await navigator.clipboard.writeText(v); } catch { $('#partyLink').select(); document.execCommand('copy'); }
@@ -721,6 +731,48 @@ $('#joinGo').addEventListener('click', joinParty);
 $('#joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinParty(); });
 setInterval(() => { if (party && party.code) pushPartyMeta(); }, 10000);
 window.addEventListener('beforeunload', () => { if (party) party.stop(); });
+
+// ---------------------------------------------------------------- Listen Together: chat + song requests (host side)
+function hostName() { return cleanName(localStorage.getItem('dropline.name')) || 'Host'; }
+const pinRank = (i) => (i.requestedBy ? i.requestedAt : -1); // the host's own "play next" beats requests, requests keep arrival order
+const pendingRequests = () => items.filter((i) => i.requestedBy && !i.played && i.status !== 'error').length;
+// once a requested song is ready, a mix that was already planned with another song is re-planned so the request really is next
+function nudgeRequest(it) {
+  if (!it.requestedBy || it.status !== 'ready' || !engine || !engine.plan || engine.plan.swapped || engine.plan.incoming.item === it) return;
+  if (!items.some((i) => i.pinned && i.status === 'ready' && i.requestedBy && !i.played && pinRank(i) < pinRank(it))) engine.replan();
+}
+async function addRequest(q, from) {
+  const r = await fetch('/api/resolve?mode=search&q=' + encodeURIComponent(q));
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  const e = j.items && j.items[0];
+  if (!e) return { ok: false, msg: `Couldn’t find “${q}”` };
+  const title = cleanTitle(e.title);
+  let it = items.find((i) => i.kind === 'yt' && i.ytId === e.id);
+  if (it && it.requestedBy && !it.played) return { ok: false, msg: `“${title}” is already in the request line` };
+  if (it && (engine && engine.decks.some((d) => d.item === it))) return { ok: false, msg: `“${title}” is playing right now` };
+  if (!it) { it = addItem({ kind: 'yt', ytId: e.id, title: e.title, channel: e.channel, duration: e.duration, key: `yt:${e.id}` }); }
+  else if (it.played) { it.played = false; if (it.status === 'played') it.status = it.a ? 'ready' : 'queued'; }
+  it.requestedBy = from; it.requestedAt = Date.now(); it.pinned = true;
+  log(`🎵 <b>${esc(from)}</b> requested <b>${esc(title)}</b>`);
+  saveQueue(); renderQueue(); pump(); nudgeRequest(it);
+  return { ok: true, msg: `“${title}” is up next`, title };
+}
+const chatList = $('#chatList');
+function resetChat() { chatList.textContent = ''; }
+function addChatLine(m) {
+  const d = document.createElement('div');
+  d.className = 'cl' + (m.sys ? ' sys' : '') + (m.host ? ' host' : '');
+  if (m.sys) d.textContent = m.text;
+  else { const b = document.createElement('b'); b.textContent = m.name; d.append(b, ' ', document.createTextNode(m.text)); }
+  const stick = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 40;
+  chatList.append(d);
+  while (chatList.children.length > 200) chatList.firstChild.remove();
+  if (stick) chatList.scrollTop = chatList.scrollHeight;
+}
+$('#hostName').value = hostName();
+$('#hostName').addEventListener('change', (e) => { const n = cleanName(e.target.value) || 'Host'; e.target.value = n; localStorage.setItem('dropline.name', n); if (party) party.setHostName(n); });
+$('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#chatInput').value; if (party && party.code && t.trim()) { party.hostSay(t); $('#chatInput').value = ''; } });
 
 // ---------------------------------------------------------------- restore previous YouTube queue
 try {

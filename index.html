@@ -26,6 +26,7 @@
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M5 4h14M12 20V9M7.5 13.5 12 9l4.5 4.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/></symbol>
     <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.8 0 3-1.6 4.2-3.6M13.3 9.6C14.5 8 15.7 7 17.5 7H21"/><path d="m18.5 4.5 2.5 2.5-2.5 2.5M18.5 14.5l2.5 2.5-2.5 2.5"/></symbol>
   </defs>
 </svg>
@@ -122,11 +123,12 @@
       <div class="add-row"><button class="btn primary" id="btnAdd"><svg class="ic"><use href="#i-plus"/></svg>Add to set</button><span class="hint" id="addHint"></span></div>
 
       <h2 class="mt">Vibe</h2>
-      <div class="styles" id="styleSeg" role="radiogroup" aria-label="Set style">
-        <button data-style="hooks" role="radio"><svg class="ic"><use href="#i-flame"/></svg><b>Hook Party</b><small>Hooks · 40–50 s</small></button>
-        <button data-style="energy" role="radio"><svg class="ic"><use href="#i-bolt"/></svg><b>Full Energy</b><small>Peak · 30–40 s</small></button>
-        <button data-style="club" role="radio"><svg class="ic"><use href="#i-club"/></svg><b>Club Mix</b><small>16-bar blends</small></button>
-        <button data-style="full" role="radio"><svg class="ic"><use href="#i-note"/></svg><b>Full Songs</b><small>Start to end</small></button>
+      <div class="styles" id="styleSeg" role="group" aria-label="Set style">
+        <button data-style="hooks"><svg class="ic"><use href="#i-flame"/></svg><b>Hook Party</b><small>Hooks · 40–50 s</small></button>
+        <button data-style="energy"><svg class="ic"><use href="#i-bolt"/></svg><b>Full Energy</b><small>Peak · 30–40 s</small></button>
+        <button data-style="club"><svg class="ic"><use href="#i-club"/></svg><b>Club Mix</b><small>16-bar blends</small></button>
+        <button data-style="full"><svg class="ic"><use href="#i-note"/></svg><b>Full Songs</b><small>Start to end</small></button>
+        <button data-style="auto" class="wide"><svg class="ic"><use href="#i-dice"/></svg><b>Auto</b><small title="The DJ decides: random blends, drops and vocal-over-music mashups">The DJ decides · random blends &amp; mashups</small></button>
       </div>
       <p class="style-desc" id="styleDesc"></p>
       <div class="toggles">
@@ -143,9 +145,20 @@
       <div class="qlist" id="qlist"><div class="empty">Your set is empty. Add some music to get started.</div></div>
     </div>
 
-    <div class="panel log">
-      <h2>Mix log</h2>
-      <div class="loglist" id="loglist" aria-live="polite"></div>
+    <div class="side">
+      <div class="panel chat" id="chatPanel" hidden>
+        <h2>Party chat</h2>
+        <div class="chatmeta">
+          <label class="chatname">Your name <input id="hostName" maxlength="20" autocomplete="off" spellcheck="false"></label>
+          <label class="sw"><input type="checkbox" id="optRequests"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Song requests<small>listeners type a song name; it downloads here and plays next</small></span></label>
+        </div>
+        <div class="chatlist" id="chatList" role="log" aria-relevant="additions" aria-label="Chat"></div>
+        <form class="chatform" id="chatForm" autocomplete="off"><input id="chatInput" maxlength="300" placeholder="Say something to the party…" aria-label="Chat message"><button class="btn small primary" type="submit">Send</button></form>
+      </div>
+      <div class="panel log">
+        <h2>Mix log</h2>
+        <div class="loglist" id="loglist" aria-live="polite"></div>
+      </div>
     </div>
   </section>
 </main>

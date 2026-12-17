@@ -2,7 +2,7 @@
 // HP/LP filters, echo + reverb sends, sample-accurate tempo timelines and
 // per-beat phase-locked sync. Every transition is scheduled ahead on the
 // audio clock, so it plays perfectly even when the tab is in the background.
-import { STYLES, barTime, beatTime, barToBeat, barAtPos, tempoMatch, keyScore, entryBarFor, chooseExitBar } from './planner.js';
+import { STYLES, barTime, beatTime, barToBeat, barAtPos, tempoMatch, keyScore, entryBarFor, chooseExitBar, rollAuto } from './planner.js';
 
 const dbToLin = (d) => Math.pow(10, d / 20);
 const BUTTER = -3.0103; // Q in dB for Butterworth (lowpass/highpass biquads take dB)
@@ -56,6 +56,8 @@ function makeIR(ctx, sec) {
 const XO_HIGH = 4000;
 // blend mid (vocal) levels: incoming during the lead-in (1st half, 2nd half), outgoing after the swap
 const MID_IN_1 = 0.1, MID_IN_2 = 0.16, MID_OUT = 0.06;
+// mashups: the vocal band that has to go (it is still audible a little, like a DJ's EQ kill), and a keys-clash floor
+const MID_KILL = 0.05, MASHUP_MIN_KEY = 0.5;
 
 class Deck {
   constructor(eng, name) {
@@ -183,6 +185,7 @@ export class Engine {
     this.bus.connect(this.limiter); this.limiter.connect(this.master); this.master.connect(this.analyser); this.analyser.connect(ctx.destination);
     this.decks = [new Deck(this, 'A'), new Deck(this, 'B')];
     this.settings = { style: 'hooks', harmonic: true, smart: true, fx: true };
+    this.rnd = Math.random; // injectable, so tests can make Auto deterministic
     this.cur = null; this.plan = null;
     this.running = false; this.busy = false; this.urgent = false;
     this.failCount = 0;
@@ -356,12 +359,15 @@ export class Engine {
     for (const d of [O, I]) for (const prm of d.params) hold(prm, t);
     const ramp = (prm, t1, v) => prm.linearRampToValueAtTime(v, t1);
     ramp(I.fader.gain, tQ, 1); ramp(I.high.gain, tQ, 1); ramp(I.hpf.frequency, tQ, 10);
-    I.low.gain.setValueAtTime(0, tQ - 0.02); ramp(I.low.gain, tQ + 0.04, 1);
+    // inside a mashup the held values are NOT a few dB off: past the half-way point the bass (mashupOut) or the vocals (mashupIn) have already swapped
+    const late = p.variant && t >= p.tS0 + (p.tSw - p.tS0) / 2;
+    const bassDone = late && p.variant === 'mashupOut', vocalIn = late && p.variant === 'mashupIn';
+    if (!bassDone) { I.low.gain.setValueAtTime(0, tQ - 0.02); ramp(I.low.gain, tQ + 0.04, 1); }
     // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
-    curve(I.mid.gain, tQ, tQ + beat * 0.5, MID_IN_2, 1, 'smooth', 6);
+    curve(I.mid.gain, tQ, tQ + beat * 0.5, vocalIn ? 1 : MID_IN_2, 1, 'smooth', 6);
     const tEnd = tQ + 4 * beat;
-    O.low.gain.setValueAtTime(1, tQ - 0.02); ramp(O.low.gain, tQ + 0.04, 0);
-    curve(O.mid.gain, tQ, tQ + beat * 0.5, 0.85, MID_OUT, 'smooth', 6);
+    if (!bassDone) { O.low.gain.setValueAtTime(1, tQ - 0.02); ramp(O.low.gain, tQ + 0.04, 0); }
+    curve(O.mid.gain, tQ, tQ + beat * 0.5, vocalIn ? MID_KILL : 0.85, vocalIn ? MID_KILL : MID_OUT, 'smooth', 6);
     O.hpf.frequency.setValueAtTime(10, tQ); O.hpf.frequency.exponentialRampToValueAtTime(600, tEnd);
     curve(O.fader.gain, tQ, tEnd, 1, 0, 'out', 10);
     let tFree = tEnd + 0.3;
@@ -380,7 +386,9 @@ export class Engine {
   buildPlan(cur, inDeck, next) {
     const A = cur.a, B = next.a, outDeck = cur.deck, ctx = this.ctx;
     const now = ctx.currentTime;
-    const style = this.settings.style, st = STYLES[style];
+    let style = this.settings.style, st = STYLES[style], auto = null;
+    // Auto: roll this transition once per outgoing song (re-plans keep the same roll), as a one-off style
+    if (st.auto) { auto = cur.auto || (cur.auto = rollAuto(this.rnd)); style = st = auto.style; }
     const urgent = this.urgent;
     const tm = tempoMatch(A.bpm, B.bpm);
     const confOk = A.conf.beat >= 0.42 && B.conf.beat >= 0.42;
@@ -390,22 +398,29 @@ export class Engine {
     const kS = keyScore(A.key, B.key, semis);
     const minPlayBar = urgent ? curBar : Math.max(curBar, cur.startBar + st.minLead);
     let plan = null;
-    if (urgent !== 'skip' && tm.ok && confOk) plan = this.planBlend({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now });
-    if (!plan) plan = this.planCut({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now });
+    const autoCut = auto && auto.mode.startsWith('cut-') && !urgent;
+    if (urgent !== 'skip' && tm.ok && confOk && !autoCut) plan = this.planBlend({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, auto });
+    if (!plan) plan = this.planCut({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, autoVariant: autoCut ? auto.mode.slice(4) : null });
     if (!plan) plan = this.planTail({ A, B, cur, inDeck, outDeck, next, tm, kS, now, style });
     return plan;
   }
 
   planBlend(o) {
-    const { A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now } = o;
+    const { A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, auto } = o;
     let L = urgent ? 4 : st.blend, F = urgent ? 2 : st.fade;
     let drumsOnly = false;
-    if (this.settings.harmonic && kS < 0.42) { L = Math.min(L, 4); drumsOnly = true; }
+    // Auto can ask for a mashup (vocal band of one song over the bass/drums/highs of the other). It needs a long enough
+    // overlap, no rush, and keys that fit: a vocal over a clashing bed is the one thing a mashup must not be.
+    let mash = auto && !urgent && (auto.mode === 'mashupIn' || auto.mode === 'mashupOut') && L >= 8 && kS >= MASHUP_MIN_KEY ? auto.mode : null;
+    if (auto && auto.mode === 'drums') drumsOnly = true;
+    if (this.settings.harmonic && kS < 0.42) { L = Math.min(L, 4); drumsOnly = true; mash = null; }
+    if (drumsOnly) mash = null;
     const k = tm.k; // incoming beats per outgoing beat
     const E = entryBarFor(B, style, 'blend');
     // limit L so incoming start position stays inside the file
     while (L >= 4 && beatTime(B, barToBeat(B, E) - 4 * L * k) < 0) L -= 4;
     if (L < 4) { this.why = `no room before entry bar ${E}`; return null; }
+    if (L < 8) mash = null; // the entry was too close to the start of the file: a 4-bar overlap is not enough for a mashup
     let S = chooseExitBar(A, style, cur.startBar, Math.max(curBar + 1 + L, minPlayBar + L), F, urgent);
     if (S == null && minPlayBar > curBar) S = chooseExitBar(A, style, cur.startBar, curBar + 1 + L, F, true);
     if (S == null) { this.why = `no exit bar (min ${Math.max(curBar + 1 + L, minPlayBar + L)}, last ${A.lastMusicBar})`; return null; }
@@ -466,19 +481,42 @@ export class Engine {
     curve(I.fader.gain, tIn, tHalf, 0, 1, 'in');
     I.low.gain.setValueAtTime(0, tIn);
     I.mid.gain.setValueAtTime(m1, tIn);
-    curve(I.mid.gain, tHalf, tSw - 0.02, m1, m2, 'smooth', 10);
-    curve(I.high.gain, tIn, tSw - 0.02, 0.7, h2, 'smooth', 8);
-    expRamp(I.hpf.frequency, tIn, tHalf, drumsOnly ? 500 : 300, drumsOnly ? 260 : 10);
-    if (drumsOnly) { I.hpf.frequency.setValueAtTime(260, tSw - 0.03); I.hpf.frequency.exponentialRampToValueAtTime(10, tSw + beat * 0.5); }
-    curve(O.mid.gain, tHalf, tSw - 0.02, 1, oM, 'smooth', 10);
-    curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.82, 'smooth', 8);
-    // bass swap on the downbeat (one kick + one bassline at a time, always)
-    O.low.gain.setValueAtTime(1, tSw - 0.02); O.low.gain.linearRampToValueAtTime(0, tSw + 0.04);
-    I.low.gain.setValueAtTime(0, tSw - 0.02); I.low.gain.linearRampToValueAtTime(1, tSw + 0.04);
-    // mid (vocal) swap on the same downbeat
-    curve(I.mid.gain, tSw, tSw + beat * 0.5, m2, 1, 'smooth', 6);
-    curve(I.high.gain, tSw, tSw + beat * 2, h2, 1, 'smooth', 4);
-    curve(O.mid.gain, tSw, tSw + beat * 0.5, oM, MID_OUT, 'smooth', 6);
+    if (mash === 'mashupIn') {
+      // the NEW vocal band comes in over the CURRENT music at the half-way point; the old mids (its vocal) go. The bass stays with the old track until the swap.
+      curve(I.high.gain, tIn, tHalf, 0.7, h2, 'smooth', 8);
+      curve(I.mid.gain, tHalf, tHalf + beat, m1, 1, 'smooth', 6);
+      curve(I.high.gain, tHalf, tHalf + beat * 2, h2, 0.8, 'smooth', 4);
+      curve(O.mid.gain, tHalf, tHalf + beat, 1, MID_KILL, 'smooth', 6);
+      curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.95, 'smooth', 6);
+      expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
+      O.low.gain.setValueAtTime(1, tSw - 0.02); O.low.gain.linearRampToValueAtTime(0, tSw + 0.04);
+      I.low.gain.setValueAtTime(0, tSw - 0.02); I.low.gain.linearRampToValueAtTime(1, tSw + 0.04);
+      curve(I.high.gain, tSw, tSw + beat * 2, 0.8, 1, 'smooth', 4);
+    } else if (mash === 'mashupOut') {
+      // the NEW music (bass, drums, highs) comes in at the half-way point and the old bass goes, but the OLD vocal band stays on top of it. The vocals swap on the downbeat.
+      curve(I.high.gain, tIn, tHalf, 0.7, h2, 'smooth', 8);
+      expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
+      O.low.gain.setValueAtTime(1, tHalf - 0.02); O.low.gain.linearRampToValueAtTime(0, tHalf + 0.06);
+      I.low.gain.setValueAtTime(0, tHalf - 0.02); I.low.gain.linearRampToValueAtTime(1, tHalf + 0.06);
+      curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.5, 'smooth', 6); // the old track's own highs and hats step back, the new ones carry the beat
+      curve(I.high.gain, tHalf, tSw - 0.02, h2, 1, 'smooth', 6);
+      curve(I.mid.gain, tSw, tSw + beat * 0.5, m1, 1, 'smooth', 6);
+      curve(O.mid.gain, tSw, tSw + beat * 0.5, 1, MID_OUT, 'smooth', 6);
+    } else {
+      curve(I.mid.gain, tHalf, tSw - 0.02, m1, m2, 'smooth', 10);
+      curve(I.high.gain, tIn, tSw - 0.02, 0.7, h2, 'smooth', 8);
+      expRamp(I.hpf.frequency, tIn, tHalf, drumsOnly ? 500 : 300, drumsOnly ? 260 : 10);
+      if (drumsOnly) { I.hpf.frequency.setValueAtTime(260, tSw - 0.03); I.hpf.frequency.exponentialRampToValueAtTime(10, tSw + beat * 0.5); }
+      curve(O.mid.gain, tHalf, tSw - 0.02, 1, oM, 'smooth', 10);
+      curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.82, 'smooth', 8);
+      // bass swap on the downbeat (one kick + one bassline at a time, always)
+      O.low.gain.setValueAtTime(1, tSw - 0.02); O.low.gain.linearRampToValueAtTime(0, tSw + 0.04);
+      I.low.gain.setValueAtTime(0, tSw - 0.02); I.low.gain.linearRampToValueAtTime(1, tSw + 0.04);
+      // mid (vocal) swap on the same downbeat
+      curve(I.mid.gain, tSw, tSw + beat * 0.5, m2, 1, 'smooth', 6);
+      curve(I.high.gain, tSw, tSw + beat * 2, h2, 1, 'smooth', 4);
+      curve(O.mid.gain, tSw, tSw + beat * 0.5, oM, MID_OUT, 'smooth', 6);
+    }
     expRamp(O.hpf.frequency, tSw, tEnd, 10, F <= 2 ? 700 : 380);
     curve(O.fader.gain, tSw, tEnd, 1, 0, 'out', 16);
     let tFree = tEnd + 0.3;
@@ -491,8 +529,9 @@ export class Engine {
     }
     const firstEventTime = Math.min(tG0 ?? Infinity, tIn - 0.02);
     return {
-      kind: 'blend', variant: drumsOnly ? 'drums' : L >= 16 ? 'long' : 'blend',
-      label: drumsOnly ? 'Drum-only blend (key clash avoided)' : `Beatmatched ${L}-bar blend + bass swap`,
+      kind: 'blend', variant: mash || (drumsOnly ? 'drums' : L >= 16 ? 'long' : 'blend'),
+      label: mash === 'mashupIn' ? `Mashup: new vocal over the current music (${L} bars)` : mash === 'mashupOut' ? `Mashup: current vocal over the new music (${L} bars)`
+        : drumsOnly ? (auto && auto.mode === 'drums' && !(this.settings.harmonic && kS < 0.42) ? 'Drums-only blend' : 'Drum-only blend (key clash avoided)') : `Beatmatched ${L}-bar blend + bass swap`,
       L, F, S, E, tm, keyScore: kS, semis, rOut: outDeck.rateAt(tS0), rIn: rates[0],
       tS0, tSw, tEnd, tFree, firstEventTime, preGlideT: tG0,
       outDeck, inDeck, outgoing: cur, incoming: { deck: inDeck, item: next.item, a: B, startBar: E },
@@ -500,9 +539,10 @@ export class Engine {
   }
 
   planCut(o) {
-    const { A, B, cur, inDeck, outDeck, next, tm, kS, curBar, minPlayBar, urgent, st, style, now } = o;
+    const { A, B, cur, inDeck, outDeck, next, tm, kS, curBar, minPlayBar, urgent, st, style, now, autoVariant } = o;
     const build = urgent ? 1 : 2;
     const skipVariant = urgent === 'skip' ? (this.settings.fx ? 'echo' : 'filter') : null;
+    const forced = skipVariant || (autoVariant && (this.settings.fx || autoVariant === 'filter') ? autoVariant : null);
     let S = chooseExitBar(A, style, cur.startBar, Math.max(curBar + 1 + build, minPlayBar), 1, urgent);
     if (S == null && minPlayBar > curBar) S = chooseExitBar(A, style, cur.startBar, curBar + 1 + build, 1, true);
     if (S == null) return null;
@@ -510,7 +550,7 @@ export class Engine {
     const tSw = outDeck.timeAtPos(barTime(A, S));
     const tB0 = outDeck.timeAtPos(barTime(A, S - build));
     if (tB0 < now + 0.3) return null;
-    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, forceVariant: skipVariant, label: skipVariant ? 'Skip · ' + (skipVariant === 'echo' ? 'echo out + drop' : 'filter + drop') : null });
+    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, forceVariant: forced, label: skipVariant ? 'Skip · ' + (skipVariant === 'echo' ? 'echo out + drop' : 'filter + drop') : null });
   }
 
   planTail(o) {

@@ -6,8 +6,37 @@ export const STYLES = {
   hooks: { label: 'Hook Party', desc: 'Drops straight into every hook · 40–50 s per song · smooth 8-bar blends', playSec: 45, minSec: 40, maxSec: 50, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook' },
   energy: { label: 'Full Energy', desc: 'Peak-time, non-stop: only the hottest parts · 30–40 s per song · high-energy tracks first', playSec: 35, minSec: 30, maxSec: 40, minLead: 4, blend: 4, fade: 2, entry: 'hook', firstEntry: 'hook', energy: true },
   club: { label: 'Club Mix', desc: 'Long, silky 16-bar blends · ~2.5 min per song', playSec: 150, minLead: 16, blend: 16, fade: 4, entry: 'entry', firstEntry: 'start' },
+  // Auto: the DJ decides. Every transition is rolled at random (see rollAuto): how long a song plays, how long the blend is,
+  // where the next song comes in and what kind of transition it is, including vocal-over-music mashups.
+  auto: { label: 'Auto', desc: 'The DJ decides: every mix is a surprise, with random blends, drops, echo-outs and vocal-over-music mashups · any song can come next', playSec: 45, minSec: 28, maxSec: 62, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook', auto: true },
   full: { label: 'Full Songs', desc: 'Plays whole songs, blends each outro into the next intro', playSec: Infinity, minLead: 16, blend: 16, fade: 8, entry: 'entry', firstEntry: 'start' },
 };
+
+// a style entry, or a style object an Auto roll made up for one transition
+export function styleOf(style) { return typeof style === 'string' ? STYLES[style] : style; }
+
+// ---------------------------------------------------------------- Auto: one random transition
+// modes: blend = the normal beatmatched EQ blend · long = a 16-bar blend · drums = drums and hats only
+// mashupIn = the NEW song's vocal band over the CURRENT song's bass/drums/highs, then the bass swaps
+// mashupOut = the CURRENT song's vocal band over the NEW song's bass/drums/highs, then the vocal swaps
+// cut-echo / cut-reverb / cut-filter = a drop (echo out, reverb wash, filter fade) into the next song
+// (mashups use the 3-band isolator, not real stem separation: "vocal band" = the mids, where the singer sits)
+export const AUTO_MODES = [['blend', 26], ['long', 6], ['drums', 5], ['mashupIn', 20], ['mashupOut', 16], ['cut-echo', 10], ['cut-reverb', 8], ['cut-filter', 5]];
+export function weightedPick(table, rnd = Math.random) {
+  let total = 0; for (const [, w] of table) total += w;
+  let r = rnd() * total;
+  for (const [v, w] of table) { if ((r -= w) < 0) return v; }
+  return table[table.length - 1][0];
+}
+export function rollAuto(rnd = Math.random) {
+  const mode = weightedPick(AUTO_MODES, rnd);
+  const mash = mode === 'mashupIn' || mode === 'mashupOut';
+  const L = mash ? (rnd() < 0.4 ? 16 : 8) : mode === 'long' ? 16 : mode === 'drums' ? 4 : weightedPick([[4, 2], [8, 5], [16, 2]], rnd);
+  const playSec = 24 + Math.floor(rnd() * 56); // 24-79 s between swaps
+  const spread = Math.max(6, Math.round(playSec * 0.25));
+  const style = { auto: true, label: 'Auto', playSec, minSec: playSec - spread, maxSec: playSec + spread, minLead: 4, blend: L, fade: L >= 8 ? 4 : 2, entry: rnd() < 0.65 ? 'hook' : 'entry', firstEntry: 'hook' };
+  return { mode, L, style };
+}
 
 export const MAX_TEMPO_DIFF = 0.10; // up to 10 % apart: both decks glide half-way (<=5 % each), slowly, like a DJ riding the pitch faders
 
@@ -106,10 +135,16 @@ export function mixScore(a, b, settings) {
 export const SHUFFLE_MARGIN = 0.1, SHUFFLE_TOP = 5;
 
 // pick the next item. items: [{item, a, index, pinned}]
-export function chooseNext(curA, cands, settings) {
+export function chooseNext(curA, cands, settings, rnd = Math.random) {
   if (!cands.length) return null;
   const pinned = cands.filter((c) => c.pinned);
-  if (pinned.length) return pinned.sort((x, y) => x.index - y.index)[0];
+  if (pinned.length) return pinned.sort((x, y) => (x.rank ?? x.index) - (y.rank ?? y.index))[0];
+  if (STYLES[settings.style] && STYLES[settings.style].auto) {
+    // Auto: any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
+    // plenty of surprises, but also enough real blends and mashups
+    if (!curA) return cands[Math.floor(rnd() * cands.length)];
+    return weightedPick(cands.map((c) => [c, 0.35 + mixScore(curA, c.a, settings).total]), rnd);
+  }
   if (!settings.smart || !curA) {
     if (settings.shuffle) return cands[Math.floor(Math.random() * cands.length)];
     return cands.sort((x, y) => x.index - y.index)[0];
@@ -137,7 +172,7 @@ export function chooseNext(curA, cands, settings) {
 
 // where the incoming track should become "the" track (the swap / drop point)
 export function entryBarFor(b, style, kind = 'blend') {
-  const st = STYLES[style];
+  const st = styleOf(style);
   const first = b.firstMusicBar;
   let e;
   if (st.entry === 'hook') e = b.hookBar;
@@ -155,7 +190,7 @@ export function entryBarFor(b, style, kind = 'blend') {
 // choose the outgoing exit bar S (swap point). minBar = earliest legal bar.
 // urgent: true = "mix now" (next phrase), 'skip' = next bar, any bar
 export function chooseExitBar(a, style, startBar, minBar, needAfter, urgent = false) {
-  const st = STYLES[style];
+  const st = styleOf(style);
   const maxBar = Math.min(a.lastMusicBar + 1, a.nBars) - Math.max(1, Math.min(needAfter, 2));
   if (minBar > maxBar) return null;
   let target;
