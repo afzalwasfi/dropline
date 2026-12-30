@@ -198,7 +198,7 @@ private fun TabContent(
             },
             onPickFiles = actions.pickFiles, contentPadding = padding,
         )
-        Tab.VIBE -> VibeScreen(state, controller::setStyle, { s, h, f, r, sh -> controller.setOption(s, h, f, r, sh) }, padding)
+        Tab.VIBE -> VibeScreen(state, controller::setStyle, { s, h, f, r, sh -> controller.setOption(s, h, f, r, sh) }, padding, onCustom = controller::setCustom)
     }
 }
 

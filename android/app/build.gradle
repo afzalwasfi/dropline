@@ -48,7 +48,8 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.12"
-        buildPython("C:/Users/FreshUser/AppData/Local/Programs/Python/Python312/python.exe")
+        // another PC: put  buildPython=<path to a Python 3.12 python.exe>  in ~/.gradle/gradle.properties
+        buildPython((project.findProperty("buildPython") ?: "C:/Users/FreshUser/AppData/Local/Programs/Python/Python312/python.exe").toString())
         pip {
             install("yt-dlp==2026.12.06")   // tested on the PC without ffmpeg / JS runtime (see dropline_yt.py)
             install("certifi")   // CA bundle for yt-dlp's HTTPS requests

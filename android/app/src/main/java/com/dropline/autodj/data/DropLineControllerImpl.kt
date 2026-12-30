@@ -9,6 +9,7 @@ import com.dropline.autodj.state.PartyUi
 import com.dropline.autodj.state.RequestHandler
 import com.dropline.autodj.state.RequestResult
 import com.dropline.autodj.youtube.YouTubeException
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.EngineEvent
 import com.dropline.core.engine.EngineHooks
 import com.dropline.core.engine.EngineSnapshot
@@ -88,7 +89,7 @@ class DropLineControllerImpl(
 
     init {
         runCatching { store.loadSettings() }.getOrNull()?.let { s ->
-            settings = Settings(Style.of(s.style), harmonic = s.harmonic, smart = s.smart, fx = s.fx, shuffle = s.shuffle)
+            settings = Settings(Style.of(s.style), harmonic = s.harmonic, smart = s.smart, fx = s.fx, shuffle = s.shuffle, custom = s.custom?.clean())
             replay = s.replay
             volume = s.volume.coerceIn(0f, 1f)
         }
@@ -521,10 +522,40 @@ class DropLineControllerImpl(
 
     // ================================================================ settings
     override fun setStyle(style: Style) {
-        settings = settings.copy(style = style)
+        settings = settings.withStyle(style)
         engine?.let { it.settings = settings; it.replan() }
         saveSettings()
         requestPublish()
+    }
+
+    override fun setCustom(vibe: CustomVibe) {
+        val old = settings
+        val c = vibe.clean()
+        if (c == old.custom) return
+        settings = old.copy(custom = c)
+        engine?.settings = settings
+        saveSettings()
+        requestPublish()
+        if (settings.style != Style.CUSTOM) return
+        if (old.custom?.samePicks(c) != true) customNewSong = true
+        customJob?.cancel()
+        customJob = scope.launch { delay(CUSTOM_REPLAN_MS); replanCustom() }
+    }
+
+    private var customJob: Job? = null
+    /** An energy, surprise or tempo setting changed: the next song may change too. */
+    @Volatile private var customNewSong = false
+
+    /** Re-plan the coming mix with the new Custom settings. Unless the picking rules changed, the song already lined up stays next. */
+    private fun replanCustom() {
+        val newSong = customNewSong
+        customNewSong = false
+        val e = engine ?: return
+        val p = e.snapshot().plan?.takeIf { !it.swapped } ?: return
+        // set before cancelling: the engine may pick again right after the cancel. (If this mix has already started, nothing is
+        // cancelled, and the entry is never used: it only counts while the same song is playing.)
+        if (!newSong) synchronized(lock) { model.prefetch = p.outgoing.track.uid to p.incoming.track.uid }
+        e.replan()
     }
 
     override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) {
@@ -641,7 +672,7 @@ class DropLineControllerImpl(
     // ================================================================ persistence
     private fun saveSettings() {
         val s = settings
-        val saved = SavedSettings(s.style.id, s.smart, s.harmonic, s.fx, replay, volume, s.shuffle)
+        val saved = SavedSettings(s.style.id, s.smart, s.harmonic, s.fx, replay, volume, s.shuffle, s.custom)
         scope.launch(ioDispatcher) { runCatching { store.saveSettings(saved) } }
     }
 
@@ -677,6 +708,8 @@ class DropLineControllerImpl(
     companion object {
         /** A listener's song request (search + queue) gets this long before it is answered with a failure. */
         private const val REQUEST_TIMEOUT_MS = 30_000L
+        /** Custom vibe: how long after the last change the planned mix is re-planned (a drag is many changes). */
+        private const val CUSTOM_REPLAN_MS = 350L
         private val URL_RE = Regex("https?://\\S+")
         private val AUDIO_RE = Regex("\\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|webm|aif|aiff|wma|mp4|3gp|amr|mka)$", RegexOption.IGNORE_CASE)
 

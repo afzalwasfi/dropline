@@ -37,6 +37,9 @@ import com.dropline.autodj.ui.shell.RootActions
 import com.dropline.autodj.ui.shell.Tab
 import com.dropline.autodj.ui.theme.DL
 import com.dropline.autodj.ui.theme.DropLineTheme
+import com.dropline.autodj.ui.vibe.CustomPanel
+import com.dropline.core.engine.CustomVibe
+import com.dropline.core.engine.Style
 import org.junit.Rule
 import org.junit.Test
 
@@ -118,6 +121,9 @@ class SmallPhoneScreens {
     @Test fun nowPlaying_blending() = paparazzi.snapshot { Root(FakeDropLineController().poseBlending(), Tab.NOW) }
     @Test fun set_live() = paparazzi.snapshot { Root(FakeDropLineController().poseWaiting(), Tab.SET) }
     @Test fun vibe() = paparazzi.snapshot { Root(FakeDropLineController().poseWaiting(), Tab.VIBE) }
+    @Test fun vibe_custom_panel() = paparazzi.snapshot {
+        Themed { Column(Modifier.fillMaxSize().background(DL.Bg).padding(20.dp)) { CustomPanel(CustomVibe.PRESETS.getValue(Style.CLUB), fx = true, onChange = {}) } }
+    }
 }
 
 /** Tall canvas (Pixel 5 width, ~1.8 screens high) to review whole scrolling pages at once. */
@@ -125,5 +131,20 @@ class FullPageScreens {
     @get:Rule val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5.copy(screenHeight = 4200), maxPercentDifference = 0.1)
 
     @Test fun vibe_full() = paparazzi.snapshot { Root(FakeDropLineController().poseWaiting(), Tab.VIBE) }
+    @Test fun vibe_custom_full() = paparazzi.snapshot { Root(FakeDropLineController().poseWaiting().apply { setStyle(Style.CUSTOM) }, Tab.VIBE) }
     @Test fun nowPlaying_full_swapped() = paparazzi.snapshot { Root(FakeDropLineController().poseSwapped().poseParty(true), Tab.NOW) }
+}
+
+/** The whole Custom panel at real resolution (too long to read when scaled down like the others). */
+class CustomPanelScreens {
+    @get:Rule val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5.copy(screenHeight = 7700), maxPercentDifference = 0.1, useDeviceResolution = true)
+
+    /** Every group open, with the settings that show the notes and the disabled rows. */
+    @Test fun vibe_custom_all_groups() = paparazzi.snapshot {
+        Themed {
+            Column(Modifier.fillMaxSize().background(DL.Bg).padding(16.dp)) {
+                CustomPanel(CustomVibe.PRESETS.getValue(Style.AUTO).copy(minSec = 20, maxSec = 30, blend = 32), fx = false, onChange = {}, allOpen = true)
+            }
+        }
+    }
 }

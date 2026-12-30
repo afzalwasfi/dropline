@@ -16,7 +16,8 @@ enum class Style(val id: String, val label: String, val desc: String) {
     ENERGY("energy", "Full Energy", "Peak-time, non-stop: only the hottest parts · 30–40 s per song"),
     CLUB("club", "Club Mix", "Long, silky 16-bar blends · ~2.5 min per song"),
     FULL("full", "Full Songs", "Whole songs, each outro blended into the next intro"),
-    AUTO("auto", "Auto", "The DJ decides: random blends, drops and vocal-over-music mashups");
+    AUTO("auto", "Auto", "The DJ decides: random blends, drops and vocal-over-music mashups"),
+    CUSTOM("custom", "Custom", "You decide: set every part of the mix yourself");
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: HOOKS }
 }
 
@@ -27,7 +28,14 @@ data class Settings(
     val fx: Boolean = true,
     /** Random set order: random first song, any of the few best-fitting next songs, no bias to list order. */
     val shuffle: Boolean = false,
-)
+    /** The Custom vibe's own settings (used when [style] is CUSTOM; null = never opened yet). */
+    val custom: CustomVibe? = null,
+) {
+    /** Switch vibe. The first time Custom is opened it starts from the vibe that was on. */
+    fun withStyle(s: Style): Settings = copy(style = s, custom = if (s == Style.CUSTOM && custom == null) CustomVibe.PRESETS[style] else custom)
+
+    internal val customStyle: StyleParams by lazy(LazyThreadSafetyMode.PUBLICATION) { (custom ?: CustomVibe()).style() }
+}
 
 /** What the engine needs from the app (same roles as the JS hooks object). */
 interface EngineHooks {

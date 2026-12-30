@@ -3,6 +3,7 @@ package com.dropline.autodj.data
 import com.dropline.autodj.state.ItemStatus
 import com.dropline.autodj.state.PartyApi
 import com.dropline.autodj.youtube.YtItem
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.EngineHooks
 import com.dropline.core.engine.MixEngine
 import com.dropline.core.model.Analysis
@@ -44,6 +45,7 @@ data class SavedSettings(
     val replay: Boolean = true,
     val volume: Float = 0.9f,
     val shuffle: Boolean = true,
+    val custom: CustomVibe? = null,       // the Custom vibe's own settings; null = never opened
 )
 
 @Serializable

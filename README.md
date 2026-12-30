@@ -34,7 +34,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
 | 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |
 | 🎲 **Auto vibe** | Let the DJ decide. Every transition is a random surprise: a blend, a drop with an echo, reverb or filter, or a **mashup** with one song's vocal band over another song's bass and drums |
-| 🎛️ **Custom vibe** | Set it all yourself: song length, blend length, how often each kind of transition comes up, effects, tempo limits, energy and surprises. Start from any built-in vibe and tweak. [Run from source](#%EF%B8%8F-run-from-source) to use it now; it comes to the Windows app with the next release. Not on Android yet |
+| 🎛️ **Custom vibe** | Set it all yourself: song length, blend length, how often each kind of transition comes up, effects, tempo limits, energy and surprises. Start from any built-in vibe and tweak. In the web app and the Android app's source now ([run or build it](#%EF%B8%8F-run-from-source)); it comes to both downloads with the next release |
 | 👥 **Listen Together** | Start a session and share a 6-character code. Up to 60 friends at once hear your live mix in sync from any phone or browser, with nothing to install |
 | 💬 **Party chat and song requests** | Everyone in a session picks a username and chats. Listeners type a song name, the host's PC downloads it, and it becomes the next song, mixed in with the host's current vibe |
 | 📱 **Native Android app** | Kotlin + Jetpack Compose with its own audio engine: lock-screen and headset controls, keeps playing with the screen off. No WebView |
@@ -78,13 +78,13 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 | **Club Mix** | ~2.5 min per song | Long beatmatched blends |
 | **Full Songs** | Whole songs | Each outro blended into the next intro |
 | **Auto** | Random, 24–79 s per song | The DJ rolls every transition: normal and long blends, drums-only blends, echo / reverb / filter drops, and vocal-over-music mashups. Any song can come next |
-| **Custom** *(not on Android yet)* | You decide, 20 s to 5 min per song or whole songs | You decide, see below |
+| **Custom** | You decide, 20 s to 5 min per song or whole songs | You decide, see below |
 
 **How Auto mashups work.** DropLine has no stem separation, so a mashup uses the same three-band DJ isolator as the normal blends: the "vocal" is the middle band (220 Hz to 4 kHz, where the singer sits, along with guitars and synths), and the "music" is the bass and drums plus the highs. *New vocal over the current music* brings in the next song's middle band while the current song's middle band is cut; the bass swaps a few bars later. *Current vocal over the new music* does it the other way round. Mashups only happen when the two songs are in tempo range and in compatible keys, so they never put a vocal over a clashing bed; otherwise Auto picks another kind of transition. It's an EQ trick, not true vocal isolation, so it sounds best on songs with a clear vocal.
 
 ### Custom vibe
 
-Click **Custom** and a panel opens under the vibes. The first time, it starts from the vibe you had on. **Start from** loads any built-in vibe's settings, and **Undo** brings yours back. Changes are saved as you make them and apply from the next mix.
+Click or tap **Custom** and a panel opens under the vibes. The first time, it starts from the vibe you had on. **Start from** loads any built-in vibe's settings, and **Undo** brings yours back. Changes are saved as you make them and apply from the next mix.
 
 | Group | What you can set |
 |---|---|

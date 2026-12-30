@@ -218,7 +218,8 @@ class QueueModel(
     /** web hooks.shouldReplan: a clearly better (+0.12) candidate became ready before the planned mix. */
     fun shouldReplan(outUid: Long, outA: Analysis, inUid: Long, settings: Settings): Boolean {
         val incoming = find(inUid)
-        if (!settings.smart || Planner.style(settings.style).auto || incoming == null || incoming.pinned || replannedFor == outUid) return false // Auto picks at random: nothing to improve
+        val st = Planner.resolve(settings)
+        if (!settings.smart || st.auto || (st.custom?.wild ?: 0.0) > 0 || incoming == null || incoming.pinned || replannedFor == outUid) return false // Auto picks at random: nothing to improve
         val inA = incoming.analysis ?: return false
         fun sc(i: Item, a: Analysis) = Planner.mixScore(outA, a, settings).total - items.indexOf(i) * (if (settings.shuffle) 0.0 else 0.004)
         val planned = sc(incoming, inA)

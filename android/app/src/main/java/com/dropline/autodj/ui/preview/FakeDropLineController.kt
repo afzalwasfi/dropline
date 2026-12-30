@@ -8,6 +8,7 @@ import com.dropline.autodj.state.LogLine
 import com.dropline.autodj.state.PartyUi
 import com.dropline.autodj.state.QueueItem
 import com.dropline.autodj.state.TransitionUi
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.DeckSnapshot
 import com.dropline.core.engine.EngineSnapshot
 import com.dropline.core.engine.PlanInfo
@@ -331,7 +332,8 @@ class FakeDropLineController(
         refresh()
     }
     override fun pickAnotherNext() { log.add(0, LogLine(System.currentTimeMillis(), "Picked another next track")); refresh() }
-    override fun setStyle(style: Style) { settings = settings.copy(style = style); refresh() }
+    override fun setStyle(style: Style) { settings = settings.withStyle(style); refresh() }
+    override fun setCustom(vibe: CustomVibe) { settings = settings.copy(custom = vibe.clean()); refresh() }
     override fun setOption(smart: Boolean?, harmonic: Boolean?, fx: Boolean?, replay: Boolean?, shuffle: Boolean?) {
         settings = settings.copy(
             smart = smart ?: settings.smart, shuffle = shuffle ?: settings.shuffle, harmonic = harmonic ?: settings.harmonic, fx = fx ?: settings.fx,

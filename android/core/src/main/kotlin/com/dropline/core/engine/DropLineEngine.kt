@@ -80,6 +80,8 @@ class DropLineEngine(
         val tS0: Double, var tSw: Double, var tEnd: Double, var tFree: Double,
         val firstEventTime: Double, val preGlideT: Double?,
         val outDeck: Deck, val inDeck: Deck, val outgoing: Cur, val incoming: Cur,
+        /** Custom: the settings a blend was made with (a Skip that finishes it early keeps to them). */
+        val custom: CustomParams? = null,
     ) {
         var swapped = false
         var fast = false
@@ -433,7 +435,7 @@ class DropLineEngine(
                     deck.reset()
                     deck.load(next, pcm)
                     val a = next.a
-                    val st = Planner.style(settingsField.style)
+                    val st = Planner.resolve(settingsField)
                     var startBar = if (st.firstEntry == "hook") a.hookBar else a.firstMusicBar
                     if (startBar > a.lastMusicBar - 12) startBar = a.firstMusicBar
                     val fromTop = startBar <= a.firstMusicBar
@@ -538,17 +540,19 @@ class DropLineEngine(
         val late = t >= p.tS0 + (p.tSw - p.tS0) / 2
         val bassDone = late && p.variant == "mashupOut"; val vocalIn = late && p.variant == "mashupIn"
         if (!bassDone) { i.low.setValueAtTime(0.0, tQ - 0.02); i.low.linearRampToValueAtTime(1.0, tQ + 0.04) }
+        val own = p.custom; val midIn = own?.midIn ?: MID_IN_2
+        if (own != null && !vocalIn) i.mid.linearRampToValueAtTime(midIn, tQ) // Custom can hold the mids anywhere up to 40 %: glide, don't jump
         // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
-        curve(i.mid, tQ, tQ + beat * 0.5, if (vocalIn) 1.0 else MID_IN_2, 1.0, "smooth", 6)
+        curve(i.mid, tQ, tQ + beat * 0.5, if (vocalIn) 1.0 else midIn, 1.0, "smooth", 6)
         val tEnd = tQ + 4 * beat
         if (!bassDone) { o.low.setValueAtTime(1.0, tQ - 0.02); o.low.linearRampToValueAtTime(0.0, tQ + 0.04) }
         curve(o.mid, tQ, tQ + beat * 0.5, if (vocalIn) MID_KILL else 0.85, if (vocalIn) MID_KILL else MID_OUT, "smooth", 6)
         o.hpf.setValueAtTime(10.0, tQ); o.hpf.exponentialRampToValueAtTime(600.0, tEnd)
         curve(o.fader, tQ, tEnd, 1.0, 0.0, "out", 10)
         var tFree = tEnd + 0.3
-        if (settingsField.fx) {
+        if (settingsField.fx && own?.vibe?.tail != false) {
             o.delayTime.setValueAtTime(beat * 0.75, t); o.echoFb.setValueAtTime(0.4, t)
-            curve(o.echoSend, tEnd - 2 * beat, tEnd - 0.02, 0.0, 0.45, "lin", 4)
+            curve(o.echoSend, tEnd - 2 * beat, tEnd - 0.02, 0.0, 0.45 * (own?.fxAmt ?: 1.0), "lin", 4)
             o.echoSend.linearRampToValueAtTime(0.0, tEnd + 0.03)
             tFree = tEnd + 3
         }
@@ -568,13 +572,20 @@ class DropLineEngine(
     internal fun buildPlan(cur: Cur, inDeck: Deck, next: MixTrack): Plan? {
         val A = cur.a; val B = next.a; val outDeck = cur.deck
         val now = now()
-        var st = Planner.style(settingsField.style)
+        var st = Planner.resolve(settingsField)
         // Auto: roll this transition once per outgoing song (re-plans keep the same roll), as a one-off style
         var auto: AutoRoll? = null
-        if (st.auto) { auto = cur.auto ?: Planner.rollAuto(random).also { cur.auto = it }; st = auto.style }
+        // Custom does the same with the user's own odds; the roll is made again when a Custom setting (or FX) changed since
+        val custom = st.custom
+        val rollKey = custom?.key(settingsField.fx)
+        if (cur.auto?.key != rollKey) cur.auto = null
+        if (st.auto || custom != null) {
+            auto = cur.auto ?: (if (custom != null) CustomVibe.roll(st, settingsField.fx, random) else Planner.rollAuto(random)).also { cur.auto = it }
+            st = auto.style
+        }
         val style = st
         val urgent = this.urgent
-        val tm = tempoMatch(A.bpm, B.bpm)
+        val tm = tempoMatch(A.bpm, B.bpm, custom?.maxTempo ?: Planner.MAX_TEMPO_DIFF)
         val confOk = A.conf.beat >= 0.42 && B.conf.beat >= 0.42
         val posSoon = outDeck.posAt(now + 0.8)
         val curBar = barAtPos(A, posSoon)
@@ -659,12 +670,15 @@ class DropLineEngine(
         val tIn = tS0 - pre
         val tHalf = tS0 + (L / 2.0) * barSec
         val I = inDeck; val O = outDeck
-        val ride = rideDb(A, S, B, E)
+        val own = o.st.custom // Custom: the parts of the blend the user can change
+        val sweep = own?.vibe?.sweep ?: true
+        val ride = if (own?.vibe?.ride == false) 0.0 else rideDb(A, S, B, E)
         I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tIn - 0.01)
         if (ride != 0.0) { I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tEnd); I.trim.linearRampToValueAtTime(dbToLin(B.gainDb), tEnd + 8 * barSec) }
         // vocal-safe (JS): the incoming's mids (its vocal) stay right down through the lead-in, then the bass AND the
         // mids swap together on the downbeat, so two lead vocals are never up at once
-        val m1 = if (drumsOnly) 0.05 else MID_IN_1; val m2 = if (drumsOnly) 0.08 else MID_IN_2; val h2 = if (drumsOnly) 0.95 else 0.9
+        val midIn = own?.midIn ?: MID_IN_2 // Custom: how much of the new vocal is let through before the swap
+        val m1 = if (drumsOnly) 0.05 else midIn * (MID_IN_1 / MID_IN_2); val m2 = if (drumsOnly) 0.08 else midIn; val h2 = if (drumsOnly) 0.95 else 0.9
         val oM = if (drumsOnly) 0.9 else 0.85
         curve(I.fader, tIn, tHalf, 0.0, 1.0, "in")
         I.low.setValueAtTime(0.0, tIn)
@@ -676,14 +690,14 @@ class DropLineEngine(
             curve(I.high, tHalf, tHalf + beat * 2, h2, 0.8, "smooth", 4)
             curve(O.mid, tHalf, tHalf + beat, 1.0, MID_KILL, "smooth", 6)
             curve(O.high, tHalf, tSw - 0.02, 1.0, 0.95, "smooth", 6)
-            expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
+            if (sweep) expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
             O.low.setValueAtTime(1.0, tSw - 0.02); O.low.linearRampToValueAtTime(0.0, tSw + 0.04)
             I.low.setValueAtTime(0.0, tSw - 0.02); I.low.linearRampToValueAtTime(1.0, tSw + 0.04)
             curve(I.high, tSw, tSw + beat * 2, 0.8, 1.0, "smooth", 4)
         } else if (mash == "mashupOut") {
             // the NEW music (bass, drums, highs) comes in at the half-way point and the old bass goes, but the OLD vocal band stays on top of it. The vocals swap on the downbeat.
             curve(I.high, tIn, tHalf, 0.7, h2, "smooth", 8)
-            expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
+            if (sweep) expRamp(I.hpf, tIn, tHalf, 300.0, 10.0)
             O.low.setValueAtTime(1.0, tHalf - 0.02); O.low.linearRampToValueAtTime(0.0, tHalf + 0.06)
             I.low.setValueAtTime(0.0, tHalf - 0.02); I.low.linearRampToValueAtTime(1.0, tHalf + 0.06)
             curve(O.high, tHalf, tSw - 0.02, 1.0, 0.5, "smooth", 6) // the old track's own highs and hats step back, the new ones carry the beat
@@ -693,7 +707,7 @@ class DropLineEngine(
         } else {
             curve(I.mid, tHalf, tSw - 0.02, m1, m2, "smooth", 10)
             curve(I.high, tIn, tSw - 0.02, 0.7, h2, "smooth", 8)
-            expRamp(I.hpf, tIn, tHalf, if (drumsOnly) 500.0 else 300.0, if (drumsOnly) 260.0 else 10.0)
+            if (sweep || drumsOnly) expRamp(I.hpf, tIn, tHalf, if (drumsOnly) 500.0 else 300.0, if (drumsOnly) 260.0 else 10.0)
             if (drumsOnly) { I.hpf.setValueAtTime(260.0, tSw - 0.03); I.hpf.exponentialRampToValueAtTime(10.0, tSw + beat * 0.5) }
             curve(O.mid, tHalf, tSw - 0.02, 1.0, oM, "smooth", 10)
             curve(O.high, tHalf, tSw - 0.02, 1.0, 0.82, "smooth", 8)
@@ -705,13 +719,13 @@ class DropLineEngine(
             curve(I.high, tSw, tSw + beat * 2, h2, 1.0, "smooth", 4)
             curve(O.mid, tSw, tSw + beat * 0.5, oM, MID_OUT, "smooth", 6)
         }
-        expRamp(O.hpf, tSw, tEnd, 10.0, if (F <= 2) 700.0 else 380.0)
+        if (sweep) expRamp(O.hpf, tSw, tEnd, 10.0, if (F <= 2) 700.0 else 380.0)
         curve(O.fader, tSw, tEnd, 1.0, 0.0, "out", 16)
         var tFree = tEnd + 0.3
-        if (settingsField.fx && F <= 4) {
+        if (settingsField.fx && (own?.vibe?.tail ?: (F <= 4))) {
             O.delayTime.setValueAtTime(beat * 0.75, tSw - 0.05)
             O.echoFb.setValueAtTime(0.42, tSw - 0.05)
-            curve(O.echoSend, tEnd - min(barSec, tEnd - tSw), tEnd - 0.02, 0.0, 0.5, "lin", 4)
+            curve(O.echoSend, tEnd - min(barSec, tEnd - tSw), tEnd - 0.02, 0.0, 0.5 * (own?.fxAmt ?: 1.0), "lin", 4)
             O.echoSend.linearRampToValueAtTime(0.0, tEnd + 0.03)
             tFree = tEnd + 3
         }
@@ -726,13 +740,13 @@ class DropLineEngine(
             },
             L = L, F = F, S = S, E = E, tm = o.tm, keyScore = o.kS, semis = o.semis, rOut = outDeck.rateAt(tS0), rIn = rates[0],
             tS0 = tS0, tSw = tSw, tEnd = tEnd, tFree = tFree, firstEventTime = firstEventTime, preGlideT = tG0,
-            outDeck = outDeck, inDeck = inDeck, outgoing = o.cur, incoming = Cur(inDeck, o.next, E),
+            outDeck = outDeck, inDeck = inDeck, outgoing = o.cur, incoming = Cur(inDeck, o.next, E), custom = own,
         )
     }
 
     private fun planCut(o: Ctx): Plan? {
         val A = o.A; val urgent = o.urgent
-        val build = if (urgent.truthy) 1 else 2
+        val build = if (urgent.truthy) 1 else o.st.custom?.vibe?.build ?: 2
         val skipVariant = if (urgent == Urgency.SKIP) (if (settingsField.fx) "echo" else "filter") else null
         val forced = skipVariant ?: o.autoVariant?.takeIf { settingsField.fx || it == "filter" }
         var S = chooseExitBar(A, o.style, o.cur.startBar, max(o.curBar + 1 + build, o.minPlayBar), 1, urgent)
@@ -760,13 +774,17 @@ class DropLineEngine(
         val A = o.A; val B = o.B; val O = o.outDeck; val I = o.inDeck
         val fx = settingsField.fx
         val variants = if (fx) arrayOf("echo", "echo", "reverb", "filter") else arrayOf("filter")
-        val variant = forceVariant ?: debugVariant ?: variants[random.nextInt(variants.size)]
+        // Custom: when a blend isn't possible, use the drops the user picked (if any)
+        val own = o.st.custom
+        val picked = own?.cuts?.takeIf { it.isNotEmpty() }?.let { Planner.weightedPick(it, random) }
+        val amt = own?.fxAmt ?: 1.0
+        val variant = forceVariant ?: debugVariant ?: picked ?: variants[random.nextInt(variants.size)]
         val beatOut = if (build > 0) (tSw - tB0) / (build * 4) else 60 / A.bpm
         var tFree: Double
         if (variant == "echo") {
             O.delayTime.setValueAtTime(beatOut * 0.75, tB0 - 0.05)
             O.echoFb.setValueAtTime(0.55, tB0 - 0.05)
-            curve(O.echoSend, tB0, tSw - 0.01, 0.0, 0.75, "lin", 4)
+            curve(O.echoSend, tB0, tSw - 0.01, 0.0, 0.75 * amt, "lin", 4)
             O.echoSend.linearRampToValueAtTime(0.0, tSw + 0.05)
             expRamp(O.hpf, tB0, tSw, 10.0, 700.0)
             O.fader.setValueAtTime(1.0, tSw - 0.006); O.fader.linearRampToValueAtTime(0.0, tSw + 0.035)
@@ -775,7 +793,7 @@ class DropLineEngine(
             O.echoOut.setValueAtTime(0.85, tSw); O.echoOut.linearRampToValueAtTime(0.3, tSw + 2 * beatOut)
             tFree = tSw + 4
         } else if (variant == "reverb") {
-            curve(O.revSend, tB0, tSw - 0.01, 0.0, 0.9, "lin", 4)
+            curve(O.revSend, tB0, tSw - 0.01, 0.0, 0.9 * amt, "lin", 4)
             O.revSend.linearRampToValueAtTime(0.0, tSw + 0.06)
             expRamp(O.hpf, tB0, tSw, 10.0, 500.0)
             O.fader.setValueAtTime(1.0, tSw - 0.006); O.fader.linearRampToValueAtTime(0.0, tSw + 0.035)
@@ -789,7 +807,7 @@ class DropLineEngine(
         }
         val pos = barTime(B, E)
         val pre = min(0.03, pos)
-        val ride = if (S != null) rideDb(A, S, B, E, 3.0) else 0.0
+        val ride = if (S != null && own?.vibe?.ride != false) rideDb(A, S, B, E, 3.0) else 0.0
         val barIn = 240 / B.bpm
         I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tSw - pre - 0.01)
         if (ride != 0.0) { I.trim.setValueAtTime(dbToLin(B.gainDb + ride), tSw + barIn); I.trim.linearRampToValueAtTime(dbToLin(B.gainDb), tSw + 8 * barIn) }
@@ -833,6 +851,7 @@ class DropLineEngine(
     /** Auto tests: make the playing song's next transition this roll (instead of a random one). */
     internal fun debugForceAuto(roll: AutoRoll) { synchronized(lock) { cur!!.auto = roll } }
 
+    internal val debugRoll: AutoRoll? get() = synchronized(lock) { cur?.auto }
     internal val debugPlan: Plan? get() = synchronized(lock) { plan }
     internal val debugNow: Double get() = synchronized(lock) { now() }
     internal var debugUrgent: Urgency

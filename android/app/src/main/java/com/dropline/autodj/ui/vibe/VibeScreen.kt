@@ -1,7 +1,12 @@
 package com.dropline.autodj.ui.vibe
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +45,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlife
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +67,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,7 +78,9 @@ import com.dropline.autodj.state.LogLine
 import com.dropline.autodj.ui.components.SectionHeader
 import com.dropline.autodj.ui.components.rememberHaptic
 import com.dropline.autodj.ui.theme.DL
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.Style
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
@@ -78,6 +90,7 @@ fun styleIcon(s: Style): ImageVector = when (s) {
     Style.CLUB -> Icons.Rounded.Nightlife
     Style.FULL -> Icons.Rounded.Album
     Style.AUTO -> Icons.Rounded.Casino
+    Style.CUSTOM -> Icons.Rounded.Tune
 }
 
 private fun styleAccent(s: Style): Color = when (s) {
@@ -86,7 +99,11 @@ private fun styleAccent(s: Style): Color = when (s) {
     Style.CLUB -> DL.Violet
     Style.FULL -> DL.Cyan
     Style.AUTO -> DL.Ok
+    Style.CUSTOM -> DL.PinkSoft
 }
+
+/** How long the Custom panel takes to open. */
+private const val OPEN_MS = 220
 
 @Composable
 fun VibeScreen(
@@ -96,10 +113,21 @@ fun VibeScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     versionName: String = "",
+    onCustom: (CustomVibe) -> Unit = {},
 ) {
     val haptic = rememberHaptic()
+    val scroll = rememberScrollState()
+    var customTop by remember { mutableStateOf(0) }           // where the Custom card is on the page, in px
+    var showCustom by remember { mutableStateOf(false) }      // Custom was just tapped: its panel opens below the fold, so bring it up
+    val gap = with(LocalDensity.current) { 56.dp.roundToPx() }
+    LaunchedEffect(showCustom) {
+        if (!showCustom) return@LaunchedEffect
+        delay(OPEN_MS.toLong())                                // the page is only long enough to scroll once the panel is open
+        scroll.animateScrollTo((customTop - gap).coerceAtLeast(0), tween(280))
+        showCustom = false
+    }
     Column(
-        modifier.fillMaxSize().background(DL.Bg).verticalScroll(rememberScrollState())
+        modifier.fillMaxSize().background(DL.Bg).verticalScroll(scroll)
             .padding(bottom = contentPadding.calculateBottomPadding()),
     ) {
         Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
@@ -110,7 +138,19 @@ fun VibeScreen(
             SectionHeader("Set style")
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (s in Style.entries) {
-                    StyleCard(s, selected = state.settings.style == s) { haptic(false); onStyle(s) }
+                    val on = state.settings.style == s
+                    StyleCard(s, selected = on, desc = if (on && s == Style.CUSTOM) customSummary(state.settings.custom ?: CustomVibe(), state.settings.fx) else s.desc,
+                        modifier = if (s == Style.CUSTOM) Modifier.onGloballyPositioned { customTop = it.positionInRoot().y.toInt() + scroll.value } else Modifier,
+                    ) { haptic(false); if (s == Style.CUSTOM && !on) showCustom = true; onStyle(s) }
+                }
+            }
+            AnimatedVisibility(
+                visible = state.settings.style == Style.CUSTOM,
+                enter = expandVertically(tween(OPEN_MS)) + fadeIn(tween(OPEN_MS)), exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+            ) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    CustomPanel(state.settings.custom ?: CustomVibe(), state.settings.fx, onCustom)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -139,12 +179,12 @@ fun VibeScreen(
 }
 
 @Composable
-private fun StyleCard(style: Style, selected: Boolean, onClick: () -> Unit) {
+private fun StyleCard(style: Style, selected: Boolean, desc: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val accent = styleAccent(style)
     val shape = RoundedCornerShape(20.dp)
     val border by animateColorAsState(if (selected) accent else DL.Line, tween(250), label = "sb")
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(DL.Panel)
+        modifier.fillMaxWidth().clip(shape).background(DL.Panel)
             .background(if (selected) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.04f))) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
             .border(if (selected) 1.5.dp else 1.dp, border, shape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
@@ -159,7 +199,7 @@ private fun StyleCard(style: Style, selected: Boolean, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(style.label, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(2.dp))
-            Text(style.desc, style = MaterialTheme.typography.bodySmall, color = DL.Dim)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = DL.Dim)
         }
         Spacer(Modifier.width(8.dp))
         if (selected) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = accent)

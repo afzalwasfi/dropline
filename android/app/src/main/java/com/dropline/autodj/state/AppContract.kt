@@ -1,5 +1,6 @@
 package com.dropline.autodj.state
 
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.EngineSnapshot
 import com.dropline.core.engine.Settings
 import com.dropline.core.engine.SkipResult
@@ -121,6 +122,8 @@ interface DropLineController {
 
     // settings
     fun setStyle(style: Style)
+    /** Custom vibe: new settings (saved at once; the planned mix follows shortly after the last change). */
+    fun setCustom(vibe: CustomVibe)
     fun setOption(smart: Boolean? = null, harmonic: Boolean? = null, fx: Boolean? = null, replay: Boolean? = null, shuffle: Boolean? = null)
 
     // Listen Together

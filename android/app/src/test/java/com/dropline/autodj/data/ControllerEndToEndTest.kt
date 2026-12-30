@@ -9,10 +9,12 @@ import com.dropline.autodj.state.PartyUi
 import com.dropline.autodj.state.TransitionUi
 import com.dropline.autodj.youtube.YouTubeException
 import com.dropline.autodj.youtube.YtItem
+import com.dropline.core.engine.CustomVibe
 import com.dropline.core.engine.DropLineEngine
 import com.dropline.core.engine.EngineHooks
 import com.dropline.core.engine.MixEngine
 import com.dropline.core.engine.SkipResult
+import com.dropline.core.engine.Style
 import com.dropline.core.model.Analysis
 import com.dropline.core.model.Pcm
 import com.dropline.core.model.Track
@@ -292,6 +294,48 @@ class ControllerEndToEndTest {
             assertEquals(5, s.queue.size)
             assertTrue(s.log.any { it.text == "Restored 5 tracks from last session" })
         } finally { c2.release() }
+    }
+
+    // ------------------------------------------------------------ Custom vibe
+    @Test fun customSettingsAreSavedAndRestored() {
+        c.setStyle(Style.CLUB)
+        c.setStyle(Style.CUSTOM)
+        assertEquals("starts from the vibe that was on", CustomVibe.PRESETS[Style.CLUB], state().settings.custom)
+        val mine = CustomVibe(minSec = 60, maxSec = 95, blend = 12, vary = true, flow = "down", wEcho = 40)
+        c.setCustom(mine.copy(vocal = 90))                          // out of range: repaired
+        waitFor(what = "persisted") { store.settings?.custom == mine.copy(vocal = 40) }
+        val c2 = DropLineControllerImpl(FakeSource(), store, FakeHost(), { _, _ -> FakeParty() }, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        try {
+            c2.publishNow()
+            assertEquals(Style.CUSTOM, c2.state.value.settings.style)
+            assertEquals(mine.copy(vocal = 40), c2.state.value.settings.custom)
+        } finally { c2.release() }
+    }
+
+    @Test fun settingsSavedByAnOlderVersionStillLoad() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val s = json.decodeFromString(SavedSettings.serializer(), """{"style":"energy","fx":false}""")
+        assertEquals("energy", s.style); assertEquals(null, s.custom)
+        assertEquals(CustomVibe(blend = 16), json.decodeFromString(CustomVibe.serializer(), """{"blend":16,"somethingNew":1}"""))
+    }
+
+    @Test fun changingACustomSettingWhilePlayingReplansWithTheSameNextSong() {
+        c.setStyle(Style.CUSTOM)
+        c.addText("x")
+        waitFor(what = "ready") { state().queue.count { it.status == ItemStatus.READY } == 5 }
+        c.playPause()
+        play(3.0)
+        var guard = 0
+        while (state().engine?.plan == null && guard++ < 200) play(0.5)
+        val old = state().engine!!.plan!!
+        assertTrue("planned ahead", !old.swapped)
+        for (b in listOf(12, 8, 4)) c.setCustom(c.state.value.settings.custom!!.copy(blend = b, wBlend = 0, wFilter = 100))
+        Thread.sleep(700)                                            // the re-plan waits for the last change
+        guard = 0
+        while (state().engine?.plan == null && guard++ < 50) play(0.2)
+        val new = state().engine!!.plan!!
+        assertEquals("the song lined up stays next", old.incoming.track.uid, new.incoming.track.uid)
+        assertEquals("the new settings are used: ${new.label}", "cut", new.kind)
     }
 
     // ------------------------------------------------------------ Listen Together song requests

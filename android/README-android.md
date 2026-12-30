@@ -15,7 +15,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the design.
 ## Requirements
 
 - JDK 17, Gradle 8.9 and the Android SDK (`platforms;android-34`, `build-tools;34.0.0`). No NDK is needed.
-- Python 3.12 on the build machine. Chaquopy uses it to compile the bundled Python.
+- Python 3.12 on the build machine. Chaquopy uses it to compile the bundled Python. Put its path in `~/.gradle/gradle.properties`: `buildPython=C:/path/to/python.exe`.
 - Internet access for the first build. Gradle downloads AGP, Chaquopy, the Python runtime and yt-dlp.
 
 ## Build and test

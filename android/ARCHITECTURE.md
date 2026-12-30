@@ -22,6 +22,7 @@ analyser are line-by-line ports of `web/engine.js`, `web/planner.js`, `web/analy
 |---|---|
 | `core/.../model` | `Analysis`, `Track`, `Pcm`, `MixTrack` |
 | `core/.../engine/EngineApi.kt` | `MixEngine`, `EngineHooks`, events, snapshots, `Style`, `Settings`, `TrackAnalyzer` |
+| `core/.../engine/CustomVibe.kt` | the Custom vibe's settings: limits, presets, repair of saved values, and how they become a `StyleParams` (port of CUSTOM_* in planner.js) |
 | `core/.../analysis` | `DropLineAnalyzer : TrackAnalyzer`, `Preprocess` (downmix + resample to 22050 + K-weighting), `Resampler` (shared, high quality), FFT utils |
 | `core/.../engine` (rest) | `DropLineEngine : MixEngine`, `Planner` (port of planner.js), `Automation` (Web-Audio AudioParam semantics), `Biquad`, `Deck`, echo, reverb, limiter |
 | `app/.../state/AppContract.kt` | `AppState`, `QueueItem`, `DropLineController` |

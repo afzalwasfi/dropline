@@ -33,6 +33,8 @@ data class StyleParams(
     val energy: Boolean = false,
     /** Auto: the engine rolls a one-off style for every transition ([Planner.rollAuto]). */
     val auto: Boolean = false,
+    /** Custom: the user's own settings ([CustomVibe.style]); null for every built-in vibe. */
+    val custom: CustomParams? = null,
 )
 
 /** JS `urgent`: false | true ("mix now", next phrase) | 'skip' (next bar, any bar). */
@@ -52,7 +54,7 @@ data class Candidate<T>(val item: T, val a: Analysis, val index: Int, val pinned
  * mashupIn = the NEW song's vocal band over the CURRENT song's bass/drums/highs; mashupOut = the CURRENT vocal band over the NEW music.
  * (Mashups use the 3-band isolator, not stem separation: the "vocal band" is the mids.)
  */
-data class AutoRoll(val mode: String, val L: Int, val style: StyleParams)
+data class AutoRoll(val mode: String, val L: Int, val style: StyleParams, /** Custom: the settings it was rolled with ([CustomParams.key]). */ val key: Any? = null)
 
 object Planner {
     val STYLES: Map<String, StyleParams> = mapOf(
@@ -61,9 +63,13 @@ object Planner {
         "club" to StyleParams("Club Mix", "Long, silky 16-bar blends · ~2.5 min per song", 150.0, null, null, 16, 16, 4, "entry", "start"),
         "full" to StyleParams("Full Songs", "Plays whole songs, blends each outro into the next intro", Double.POSITIVE_INFINITY, null, null, 16, 16, 8, "entry", "start"),
         "auto" to StyleParams("Auto", "The DJ decides: every mix is a surprise, with random blends, drops, echo-outs and vocal-over-music mashups · any song can come next", 45.0, 28.0, 62.0, 4, 8, 4, "hook", "hook", auto = true),
+        // only a safety net: Custom is built from Settings.custom, see [resolve]
+        "custom" to CustomVibe().style(),
     )
 
     fun style(s: Style): StyleParams = STYLES.getValue(s.id)
+    /** The style the settings ask for right now (JS resolveStyle). Use this, not [style]: Custom is built from the user's settings. */
+    fun resolve(s: Settings): StyleParams = if (s.style == Style.CUSTOM) s.customStyle else style(s.style)
 
     // ---------------------------------------------------------------- Auto: one random transition
     val AUTO_MODES: List<Pair<String, Int>> = listOf(
@@ -141,7 +147,7 @@ object Planner {
     fun isSectionStart(a: Analysis, bar: Int) = a.sections.any { it.start == bar }
 
     // ---------------------------------------------------------------- compatibility
-    fun tempoMatch(aBpm: Double, bBpm: Double): TempoMatch {
+    fun tempoMatch(aBpm: Double, bBpm: Double, maxDiff: Double = MAX_TEMPO_DIFF): TempoMatch {
         var bq = 0.0
         var bd = 0.0
         var first = true
@@ -149,7 +155,7 @@ object Planner {
             val d = ln((bBpm * q) / aBpm)
             if (first || abs(d) < abs(bd) - 1e-9) { bq = q; bd = d; first = false }
         }
-        return TempoMatch(bq, bd, 1 / bq, abs(bd) <= ln(1 + MAX_TEMPO_DIFF))
+        return TempoMatch(bq, bd, 1 / bq, abs(bd) <= ln(1 + maxDiff))
     }
 
     data class Camelot(val num: Int, val letter: Char)
@@ -193,19 +199,20 @@ object Planner {
     internal fun jsRound(x: Double): Double = floor(x + 0.5)
 
     fun mixScore(a: Analysis, b: Analysis, settings: Settings): MixScore {
-        val tm = tempoMatch(a.bpm, b.bpm)
+        val st = resolve(settings)
+        val tm = tempoMatch(a.bpm, b.bpm, st.custom?.maxTempo ?: MAX_TEMPO_DIFF)
         val tempoS = if (tm.ok) exp(-((tm.d / 0.035) * (tm.d / 0.035))) else 0.0
         val semis = if (tm.ok) 12 * log2(exp(-tm.d)) else 0.0
         val keyS = if (settings.harmonic) keyScore(a.key, b.key, semis) * (if (tm.ok) 1.0 else 0.6) else 0.6
         val energyS: Double
         val total: Double
-        if (style(settings.style).energy) {
+        if (st.energy) {
             // peak time: keep the floor at the top - anything at least as hot as now is perfect, low-energy songs drop to the back
             val target = max(0.62, a.energy - 0.04)
             energyS = if (b.energy >= target) 1.0 else 1 - min(1.0, (target - b.energy) * 3)
             total = 0.36 * tempoS + (if (settings.harmonic) 0.3 else 0.1) * keyS + 0.34 * energyS - (if (b.energy < 0.45) 0.25 else 0.0)
         } else {
-            val target = min(1.0, a.energy + 0.03) // gentle upward energy arc
+            val target = if (st.custom?.windDown == true) max(0.0, a.energy - 0.06) else min(1.0, a.energy + 0.03) // gentle upward energy arc (Custom can wind down instead)
             energyS = 1 - min(1.0, abs(b.energy - target) * 2.2)
             total = 0.42 * tempoS + (if (settings.harmonic) 0.38 else 0.1) * keyS + 0.2 * energyS
         }
@@ -217,8 +224,10 @@ object Planner {
         if (cands.isEmpty()) return null
         val pinned = cands.filter { it.pinned }
         if (pinned.isNotEmpty()) return pinned.minBy { it.rank ?: it.index.toLong() }
-        if (style(settings.style).auto) {
-            // Auto: any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
+        val st = resolve(settings)
+        val wild = st.custom?.wild ?: 0.0
+        if (st.auto || (curA != null && wild > 0 && random.nextDouble() < wild)) {
+            // Auto (and Custom's surprise picks): any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
             // plenty of surprises, but also enough real blends and mashups
             if (curA == null) return cands.random(random)
             return weightedPick(cands.map { it to 0.35 + mixScore(curA, it.a, settings).total }, random)
@@ -253,7 +262,7 @@ object Planner {
     fun entryBarFor(b: Analysis, st: StyleParams, kind: String = "blend"): Int {
         val first = b.firstMusicBar
         var e: Int = if (st.entry == "hook") b.hookBar
-        else if (kind == "cut" && st === STYLES["full"]) first
+        else if (kind == "cut" && (st === STYLES["full"] || st.custom?.vibe?.whole == true)) first
         else if (b.entryBar <= first + 40) b.entryBar else b.hookBar
         if (kind == "blend" && e - first < 4) {
             val nxt = b.sections.map { it.start }.filter { it >= first + 4 && it <= first + 16 }.minOrNull()
