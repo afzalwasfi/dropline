@@ -2,7 +2,7 @@
 // HP/LP filters, echo + reverb sends, sample-accurate tempo timelines and
 // per-beat phase-locked sync. Every transition is scheduled ahead on the
 // audio clock, so it plays perfectly even when the tab is in the background.
-import { STYLES, barTime, beatTime, barToBeat, barAtPos, tempoMatch, keyScore, entryBarFor, chooseExitBar, rollAuto } from './planner.js';
+import { resolveStyle, rollCustom, weightedPick, barTime, beatTime, barToBeat, barAtPos, tempoMatch, keyScore, entryBarFor, chooseExitBar, rollAuto } from './planner.js';
 
 const dbToLin = (d) => Math.pow(10, d / 20);
 const BUTTER = -3.0103; // Q in dB for Butterworth (lowpass/highpass biquads take dB)
@@ -252,7 +252,7 @@ export class Engine {
       const deck = this.decks.find((d) => !d.item) || this.decks[0];
       deck.reset();
       deck.load(next.item, next.a, buf);
-      const a = next.a, st = STYLES[this.settings.style];
+      const a = next.a, st = resolveStyle(this.settings);
       let startBar = st.firstEntry === 'hook' ? a.hookBar : a.firstMusicBar;
       if (startBar > a.lastMusicBar - 12) startBar = a.firstMusicBar;
       const fromTop = startBar <= a.firstMusicBar;
@@ -363,17 +363,19 @@ export class Engine {
     const late = p.variant && t >= p.tS0 + (p.tSw - p.tS0) / 2;
     const bassDone = late && p.variant === 'mashupOut', vocalIn = late && p.variant === 'mashupIn';
     if (!bassDone) { I.low.gain.setValueAtTime(0, tQ - 0.02); ramp(I.low.gain, tQ + 0.04, 1); }
+    const st = p.st || {}, midIn = st.midIn ?? MID_IN_2;
+    if (st.custom && !vocalIn) ramp(I.mid.gain, tQ, midIn); // Custom can hold the mids anywhere up to 40 %: glide, don't jump
     // vocals swap with the bass, like a planned blend (the held mids are at most a few dB off these)
-    curve(I.mid.gain, tQ, tQ + beat * 0.5, vocalIn ? 1 : MID_IN_2, 1, 'smooth', 6);
+    curve(I.mid.gain, tQ, tQ + beat * 0.5, vocalIn ? 1 : midIn, 1, 'smooth', 6);
     const tEnd = tQ + 4 * beat;
     if (!bassDone) { O.low.gain.setValueAtTime(1, tQ - 0.02); ramp(O.low.gain, tQ + 0.04, 0); }
     curve(O.mid.gain, tQ, tQ + beat * 0.5, vocalIn ? MID_KILL : 0.85, vocalIn ? MID_KILL : MID_OUT, 'smooth', 6);
     O.hpf.frequency.setValueAtTime(10, tQ); O.hpf.frequency.exponentialRampToValueAtTime(600, tEnd);
     curve(O.fader.gain, tQ, tEnd, 1, 0, 'out', 10);
     let tFree = tEnd + 0.3;
-    if (this.settings.fx) {
+    if (this.settings.fx && st.tail !== false) {
       O.delay.delayTime.setValueAtTime(beat * 0.75, t); O.echoFb.gain.setValueAtTime(0.4, t);
-      curve(O.echoSend.gain, tEnd - 2 * beat, tEnd - 0.02, 0, 0.45, 'lin', 4);
+      curve(O.echoSend.gain, tEnd - 2 * beat, tEnd - 0.02, 0, 0.45 * (st.fxAmt ?? 1), 'lin', 4);
       ramp(O.echoSend.gain, tEnd + 0.03, 0);
       tFree = tEnd + 3;
     }
@@ -386,11 +388,17 @@ export class Engine {
   buildPlan(cur, inDeck, next) {
     const A = cur.a, B = next.a, outDeck = cur.deck, ctx = this.ctx;
     const now = ctx.currentTime;
-    let style = this.settings.style, st = STYLES[style], auto = null;
+    let style = this.settings.style, st = resolveStyle(this.settings), auto = null;
     // Auto: roll this transition once per outgoing song (re-plans keep the same roll), as a one-off style
-    if (st.auto) { auto = cur.auto || (cur.auto = rollAuto(this.rnd)); style = st = auto.style; }
+    // Custom does the same with the user's own odds; the roll is made again when a Custom setting (or FX) changed since
+    const rollKey = st.custom ? st.key + !!this.settings.fx : undefined;
+    if (cur.auto && cur.auto.key !== rollKey) cur.auto = null;
+    if (st.auto || st.custom) {
+      auto = cur.auto || (cur.auto = st.custom ? { ...rollCustom(st, this.settings.fx, this.rnd), key: rollKey } : rollAuto(this.rnd));
+      style = st = auto.style;
+    }
     const urgent = this.urgent;
-    const tm = tempoMatch(A.bpm, B.bpm);
+    const tm = tempoMatch(A.bpm, B.bpm, st.maxTempo);
     const confOk = A.conf.beat >= 0.42 && B.conf.beat >= 0.42;
     const posSoon = outDeck.posAt(now + 0.8);
     const curBar = barAtPos(A, posSoon);
@@ -401,7 +409,7 @@ export class Engine {
     const autoCut = auto && auto.mode.startsWith('cut-') && !urgent;
     if (urgent !== 'skip' && tm.ok && confOk && !autoCut) plan = this.planBlend({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, auto });
     if (!plan) plan = this.planCut({ A, B, cur, inDeck, outDeck, next, tm, kS, semis, curBar, minPlayBar, urgent, st, style, now, autoVariant: autoCut ? auto.mode.slice(4) : null });
-    if (!plan) plan = this.planTail({ A, B, cur, inDeck, outDeck, next, tm, kS, now, style });
+    if (!plan) plan = this.planTail({ A, B, cur, inDeck, outDeck, next, tm, kS, now, st, style });
     return plan;
   }
 
@@ -473,10 +481,11 @@ export class Engine {
     const tIn = tS0 - pre;
     const tHalf = tS0 + (L / 2) * barSec;
     const I = inDeck, O = outDeck;
-    const ride = rideDb(A, S, B, E);
+    const ride = st.ride === false ? 0 : rideDb(A, S, B, E);
     I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tIn - 0.01);
     if (ride) { I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tEnd); I.trim.gain.linearRampToValueAtTime(dbToLin(B.gainDb), tEnd + 8 * barSec); }
-    const m1 = drumsOnly ? 0.05 : MID_IN_1, m2 = drumsOnly ? 0.08 : MID_IN_2, h2 = drumsOnly ? 0.95 : 0.9;
+    const midIn = st.midIn ?? MID_IN_2; // Custom: how much of the new vocal is let through before the swap
+    const m1 = drumsOnly ? 0.05 : midIn * (MID_IN_1 / MID_IN_2), m2 = drumsOnly ? 0.08 : midIn, sweep = st.sweep !== false, h2 = drumsOnly ? 0.95 : 0.9;
     const oM = drumsOnly ? 0.9 : 0.85;
     curve(I.fader.gain, tIn, tHalf, 0, 1, 'in');
     I.low.gain.setValueAtTime(0, tIn);
@@ -488,14 +497,14 @@ export class Engine {
       curve(I.high.gain, tHalf, tHalf + beat * 2, h2, 0.8, 'smooth', 4);
       curve(O.mid.gain, tHalf, tHalf + beat, 1, MID_KILL, 'smooth', 6);
       curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.95, 'smooth', 6);
-      expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
+      if (sweep) expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
       O.low.gain.setValueAtTime(1, tSw - 0.02); O.low.gain.linearRampToValueAtTime(0, tSw + 0.04);
       I.low.gain.setValueAtTime(0, tSw - 0.02); I.low.gain.linearRampToValueAtTime(1, tSw + 0.04);
       curve(I.high.gain, tSw, tSw + beat * 2, 0.8, 1, 'smooth', 4);
     } else if (mash === 'mashupOut') {
       // the NEW music (bass, drums, highs) comes in at the half-way point and the old bass goes, but the OLD vocal band stays on top of it. The vocals swap on the downbeat.
       curve(I.high.gain, tIn, tHalf, 0.7, h2, 'smooth', 8);
-      expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
+      if (sweep) expRamp(I.hpf.frequency, tIn, tHalf, 300, 10);
       O.low.gain.setValueAtTime(1, tHalf - 0.02); O.low.gain.linearRampToValueAtTime(0, tHalf + 0.06);
       I.low.gain.setValueAtTime(0, tHalf - 0.02); I.low.gain.linearRampToValueAtTime(1, tHalf + 0.06);
       curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.5, 'smooth', 6); // the old track's own highs and hats step back, the new ones carry the beat
@@ -505,7 +514,7 @@ export class Engine {
     } else {
       curve(I.mid.gain, tHalf, tSw - 0.02, m1, m2, 'smooth', 10);
       curve(I.high.gain, tIn, tSw - 0.02, 0.7, h2, 'smooth', 8);
-      expRamp(I.hpf.frequency, tIn, tHalf, drumsOnly ? 500 : 300, drumsOnly ? 260 : 10);
+      if (sweep || drumsOnly) expRamp(I.hpf.frequency, tIn, tHalf, drumsOnly ? 500 : 300, drumsOnly ? 260 : 10);
       if (drumsOnly) { I.hpf.frequency.setValueAtTime(260, tSw - 0.03); I.hpf.frequency.exponentialRampToValueAtTime(10, tSw + beat * 0.5); }
       curve(O.mid.gain, tHalf, tSw - 0.02, 1, oM, 'smooth', 10);
       curve(O.high.gain, tHalf, tSw - 0.02, 1, 0.82, 'smooth', 8);
@@ -517,19 +526,19 @@ export class Engine {
       curve(I.high.gain, tSw, tSw + beat * 2, h2, 1, 'smooth', 4);
       curve(O.mid.gain, tSw, tSw + beat * 0.5, oM, MID_OUT, 'smooth', 6);
     }
-    expRamp(O.hpf.frequency, tSw, tEnd, 10, F <= 2 ? 700 : 380);
+    if (sweep) expRamp(O.hpf.frequency, tSw, tEnd, 10, F <= 2 ? 700 : 380);
     curve(O.fader.gain, tSw, tEnd, 1, 0, 'out', 16);
     let tFree = tEnd + 0.3;
-    if (this.settings.fx && F <= 4) {
+    if (this.settings.fx && (st.tail ?? F <= 4)) {
       O.delay.delayTime.setValueAtTime(beat * 0.75, tSw - 0.05);
       O.echoFb.gain.setValueAtTime(0.42, tSw - 0.05);
-      curve(O.echoSend.gain, tEnd - Math.min(barSec, tEnd - tSw), tEnd - 0.02, 0, 0.5, 'lin', 4);
+      curve(O.echoSend.gain, tEnd - Math.min(barSec, tEnd - tSw), tEnd - 0.02, 0, 0.5 * (st.fxAmt ?? 1), 'lin', 4);
       O.echoSend.gain.linearRampToValueAtTime(0, tEnd + 0.03);
       tFree = tEnd + 3;
     }
     const firstEventTime = Math.min(tG0 ?? Infinity, tIn - 0.02);
     return {
-      kind: 'blend', variant: mash || (drumsOnly ? 'drums' : L >= 16 ? 'long' : 'blend'),
+      st, kind: 'blend', variant: mash || (drumsOnly ? 'drums' : L >= 16 ? 'long' : 'blend'),
       label: mash === 'mashupIn' ? `Mashup: new vocal over the current music (${L} bars)` : mash === 'mashupOut' ? `Mashup: current vocal over the new music (${L} bars)`
         : drumsOnly ? (auto && auto.mode === 'drums' && !(this.settings.harmonic && kS < 0.42) ? 'Drums-only blend' : 'Drum-only blend (key clash avoided)') : `Beatmatched ${L}-bar blend + bass swap`,
       L, F, S, E, tm, keyScore: kS, semis, rOut: outDeck.rateAt(tS0), rIn: rates[0],
@@ -540,7 +549,7 @@ export class Engine {
 
   planCut(o) {
     const { A, B, cur, inDeck, outDeck, next, tm, kS, curBar, minPlayBar, urgent, st, style, now, autoVariant } = o;
-    const build = urgent ? 1 : 2;
+    const build = urgent ? 1 : st.build ?? 2;
     const skipVariant = urgent === 'skip' ? (this.settings.fx ? 'echo' : 'filter') : null;
     const forced = skipVariant || (autoVariant && (this.settings.fx || autoVariant === 'filter') ? autoVariant : null);
     let S = chooseExitBar(A, style, cur.startBar, Math.max(curBar + 1 + build, minPlayBar), 1, urgent);
@@ -550,30 +559,32 @@ export class Engine {
     const tSw = outDeck.timeAtPos(barTime(A, S));
     const tB0 = outDeck.timeAtPos(barTime(A, S - build));
     if (tB0 < now + 0.3) return null;
-    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, forceVariant: forced, label: skipVariant ? 'Skip · ' + (skipVariant === 'echo' ? 'echo out + drop' : 'filter + drop') : null });
+    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, st, forceVariant: forced, label: skipVariant ? 'Skip · ' + (skipVariant === 'echo' ? 'echo out + drop' : 'filter + drop') : null });
   }
 
   planTail(o) {
     // current track is about to end: quick filter fade into the next one
-    const { A, B, cur, inDeck, outDeck, next, tm, kS, now, style } = o;
+    const { A, B, cur, inDeck, outDeck, next, tm, kS, now, st, style } = o;
     const musicEnd = outDeck.timeAtPos(Math.min(outDeck.buffer.duration, barTime(A, A.lastMusicBar + 1)));
     const tSw = Math.max(now + 1.2, musicEnd - 0.4);
     const tB0 = Math.max(now + 0.4, tSw - 3);
     const E = entryBarFor(B, style, 'cut');
-    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S: null, E, tSw, tB0, build: 0, forceVariant: 'filter', label: 'Quick filter fade' });
+    return this.scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S: null, E, tSw, tB0, build: 0, st, forceVariant: 'filter', label: 'Quick filter fade' });
   }
 
-  scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, forceVariant, label }) {
+  scheduleCut({ A, B, cur, inDeck, outDeck, next, tm, kS, S, E, tSw, tB0, build, st, forceVariant, label }) {
     const O = outDeck, I = inDeck;
     const fx = this.settings.fx;
     const variants = fx ? ['echo', 'echo', 'reverb', 'filter'] : ['filter'];
-    const variant = forceVariant || this.debugVariant || variants[Math.floor(Math.random() * variants.length)];
+    // Custom: when a blend isn't possible, use the drops the user picked (if any)
+    const own = st.cuts && st.cuts.length ? weightedPick(st.cuts, this.rnd) : null, amt = st.fxAmt ?? 1;
+    const variant = forceVariant || this.debugVariant || own || variants[Math.floor(Math.random() * variants.length)];
     const beatOut = build > 0 ? (tSw - tB0) / (build * 4) : 60 / A.bpm;
     let tFree = tSw + 0.3;
     if (variant === 'echo') {
       O.delay.delayTime.setValueAtTime(beatOut * 0.75, tB0 - 0.05);
       O.echoFb.gain.setValueAtTime(0.55, tB0 - 0.05);
-      curve(O.echoSend.gain, tB0, tSw - 0.01, 0, 0.75, 'lin', 4);
+      curve(O.echoSend.gain, tB0, tSw - 0.01, 0, 0.75 * amt, 'lin', 4);
       O.echoSend.gain.linearRampToValueAtTime(0, tSw + 0.05);
       expRamp(O.hpf.frequency, tB0, tSw, 10, 700);
       O.fader.gain.setValueAtTime(1, tSw - 0.006); O.fader.gain.linearRampToValueAtTime(0, tSw + 0.035);
@@ -582,7 +593,7 @@ export class Engine {
       O.echoOut.gain.setValueAtTime(0.85, tSw); O.echoOut.gain.linearRampToValueAtTime(0.3, tSw + 2 * beatOut);
       tFree = tSw + 4;
     } else if (variant === 'reverb') {
-      curve(O.revSend.gain, tB0, tSw - 0.01, 0, 0.9, 'lin', 4);
+      curve(O.revSend.gain, tB0, tSw - 0.01, 0, 0.9 * amt, 'lin', 4);
       O.revSend.gain.linearRampToValueAtTime(0, tSw + 0.06);
       expRamp(O.hpf.frequency, tB0, tSw, 10, 500);
       O.fader.gain.setValueAtTime(1, tSw - 0.006); O.fader.gain.linearRampToValueAtTime(0, tSw + 0.035);
@@ -596,7 +607,7 @@ export class Engine {
     }
     const pos = barTime(B, E);
     const pre = Math.min(0.03, pos);
-    const ride = S != null ? rideDb(A, S, B, E, 3) : 0;
+    const ride = S != null && st.ride !== false ? rideDb(A, S, B, E, 3) : 0;
     const barIn = 240 / B.bpm;
     I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tSw - pre - 0.01);
     if (ride) { I.trim.gain.setValueAtTime(dbToLin(B.gainDb + ride), tSw + barIn); I.trim.gain.linearRampToValueAtTime(dbToLin(B.gainDb), tSw + 8 * barIn); }

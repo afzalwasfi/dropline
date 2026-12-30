@@ -27,6 +27,8 @@
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M5 4h14M12 20V9M7.5 13.5 12 9l4.5 4.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M6 3.5v7M6 15.5v5M12 3.5v2M12 10.5v10M18 3.5v9M18 17.5v3"/><circle cx="6" cy="13" r="2.5"/><circle cx="12" cy="8" r="2.5"/><circle cx="18" cy="15" r="2.5"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
     <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.8 0 3-1.6 4.2-3.6M13.3 9.6C14.5 8 15.7 7 17.5 7H21"/><path d="m18.5 4.5 2.5 2.5-2.5 2.5M18.5 14.5l2.5 2.5-2.5 2.5"/></symbol>
   </defs>
 </svg>
@@ -128,9 +130,11 @@
         <button data-style="energy"><svg class="ic"><use href="#i-bolt"/></svg><b>Full Energy</b><small>Peak · 30–40 s</small></button>
         <button data-style="club"><svg class="ic"><use href="#i-club"/></svg><b>Club Mix</b><small>16-bar blends</small></button>
         <button data-style="full"><svg class="ic"><use href="#i-note"/></svg><b>Full Songs</b><small>Start to end</small></button>
-        <button data-style="auto" class="wide"><svg class="ic"><use href="#i-dice"/></svg><b>Auto</b><small title="The DJ decides: random blends, drops and vocal-over-music mashups">The DJ decides · random blends &amp; mashups</small></button>
+        <button data-style="auto"><svg class="ic"><use href="#i-dice"/></svg><b>Auto</b><small title="The DJ decides: random blends, drops and vocal-over-music mashups">The DJ decides</small></button>
+        <button data-style="custom" aria-expanded="false" aria-controls="customPanel"><svg class="ic"><use href="#i-sliders"/></svg><b>Custom</b><small>You decide</small></button>
       </div>
       <p class="style-desc" id="styleDesc"></p>
+      <div class="custom" id="customPanel" role="group" aria-label="Custom vibe settings" hidden></div>
       <div class="toggles">
         <label class="sw"><input type="checkbox" id="optSmart"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Smart order<small>picks the next song by tempo, key &amp; energy</small></span></label>
         <label class="sw"><input type="checkbox" id="optShuffle"><span class="sw-ui" aria-hidden="true"></span><span class="sw-t">Shuffle<small>a different order every set, still only songs that mix well</small></span></label>

@@ -131,11 +131,54 @@ textarea:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px 
 .styles button b { color: var(--text); font-weight: 650; font-size: 14px; }
 .styles button b, .styles button small { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .styles button small { font-size: 12px; }
-.styles button.wide { grid-column: span 2; }
 .styles button:hover { border-color: var(--line2); }
 .styles button.on { border-color: transparent; background: linear-gradient(135deg, #ff2d9526, #19e3ff1f); box-shadow: inset 0 0 0 1px #ffffff26, 0 6px 22px #ff2d9522; }
 .styles button.on .ic { color: var(--a); }
 .style-desc { color: var(--dim); font-size: 13px; margin: 10px 2px 6px; min-height: 20px; }
+
+/* Custom vibe: every part of the mix by hand */
+.custom { margin: 8px 0 18px; border: 1px solid var(--line); border-radius: 14px; background: #0b0b13; animation: rise .2s var(--ease); }
+.cu-t { font-weight: 650; font-size: 14px; }
+.cu-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 10px 14px 0; }
+.cu-undo { border: 0; background: transparent; color: var(--b); font-size: 13px; font-weight: 600; min-height: 32px; padding: 0 8px; margin-right: -8px; border-radius: 8px; }
+.cu-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 14px 14px; }
+.cu-presets button { border: 1px solid var(--line); background: var(--panel); color: var(--dim); border-radius: 999px; padding: 0 12px; min-height: 32px; font-size: 13px; font-weight: 600; transition: color .15s, border-color .15s, transform .12s var(--ease); }
+.cu-presets button:active { transform: scale(.97); }
+.cu-presets button[aria-pressed="true"] { color: var(--text); border-color: var(--a); background: #ff2d951f; }
+.cu-group { border-top: 1px solid var(--line); }
+.cu-group summary { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px 0 14px; cursor: pointer; list-style: none; border-radius: 10px; }
+.cu-group summary::-webkit-details-marker { display: none; }
+.cu-sum { margin-left: auto; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cu-group summary .ic { width: 18px; height: 18px; color: var(--dim); transition: transform .18s var(--ease); }
+.cu-group[open] summary .ic { transform: rotate(180deg); }
+.cu-body { display: grid; gap: 14px; padding: 4px 14px 18px; }
+.cu-row { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; align-items: baseline; }
+.cu-row label { font-weight: 600; font-size: 14px; }
+.cu-v { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.cu-row input, .cu-row small { grid-column: 1 / -1; }
+.cu-row small { color: var(--dim); font-size: 12px; }
+.cu-row input { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; border-radius: 8px; touch-action: pan-y; }
+.cu-row input::-webkit-slider-runnable-track { height: 6px; border-radius: 9px; background: linear-gradient(90deg, var(--a) var(--p, 0%), #2a2a42 var(--p, 0%)); }
+.cu-row input::-moz-range-track { height: 6px; border-radius: 9px; background: #2a2a42; }
+.cu-row input::-moz-range-progress { height: 6px; border-radius: 9px; background: var(--a); }
+.cu-row input::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px #0009; transition: transform .12s var(--ease); }
+.cu-row input::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px #0009; }
+.cu-row input:active::-webkit-slider-thumb { transform: scale(1.15); }
+.cu-row.off, .sw.off { opacity: .45; }
+.cu-row.off input, .sw.off { cursor: default; }
+.cu-choice { border: 0; padding: 0; margin: 0; min-width: 0; }
+.cu-choice legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
+.cu-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.cu-seg label { position: relative; cursor: pointer; }
+.cu-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.cu-seg span { display: grid; place-items: center; min-height: 34px; border-radius: 9px; color: var(--dim); font-size: 13px; font-weight: 600; white-space: nowrap; transition: background .15s, color .15s; }
+.cu-seg input:checked + span { background: #33334f; color: var(--text); }
+.cu-seg input:focus-visible + span { outline: 2px solid var(--b); outline-offset: 1px; }
+.cu-note { margin: 0; color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+.cu-note.plain { color: var(--dim); }
+@media (hover: hover) { .cu-presets button:hover { color: var(--text); border-color: var(--line2); } .cu-group summary:hover .cu-sum, .cu-seg label:hover span { color: var(--text); } .cu-undo:hover { background: #ffffff0d; } }
+@media (max-width: 760px) { .cu-row input { height: 40px; } .cu-presets button, .cu-undo, .cu-seg span { min-height: 44px; } .cu-row input::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -9px; } .cu-row input::-moz-range-thumb { width: 24px; height: 24px; } }
+
 .toggles { display: grid; gap: 10px; margin-top: 10px; }
 .sw { display: flex; align-items: center; gap: 12px; cursor: pointer; position: relative; }
 .sw input { position: absolute; opacity: 0; pointer-events: none; }
@@ -268,7 +311,6 @@ textarea:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px 
 .chatform input { flex: 1; }
 .chip.req { border: 1px solid #ff2d9566; color: #ffb3d8; text-transform: none; letter-spacing: 0; }
 
-.styles button.wide small { white-space: normal; }
 .chatlist:empty::before { content: "No messages yet. Say hi!"; color: var(--dim); font-style: italic; }
 @media (max-width: 760px) { .chatname input, .chatform input { font-size: 16px; min-height: 44px; } .chatform .btn { min-height: 44px; } }
 ::placeholder { color: var(--dim); opacity: 1; }

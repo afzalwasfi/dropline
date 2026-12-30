@@ -10,10 +10,14 @@ export const STYLES = {
   // where the next song comes in and what kind of transition it is, including vocal-over-music mashups.
   auto: { label: 'Auto', desc: 'The DJ decides: every mix is a surprise, with random blends, drops, echo-outs and vocal-over-music mashups · any song can come next', playSec: 45, minSec: 28, maxSec: 62, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook', auto: true },
   full: { label: 'Full Songs', desc: 'Plays whole songs, blends each outro into the next intro', playSec: Infinity, minLead: 16, blend: 16, fade: 8, entry: 'entry', firstEntry: 'start' },
+  // Custom: every number comes from the user's own settings (settings.custom), see customStyle below. The values here are only a safety net.
+  custom: { label: 'Custom', desc: 'Your own vibe: set every part of the mix by hand', playSec: 45, minSec: 40, maxSec: 50, minLead: 4, blend: 8, fade: 4, entry: 'hook', firstEntry: 'hook', custom: true },
 };
 
-// a style entry, or a style object an Auto roll made up for one transition
+// a style entry, or a style object an Auto / Custom roll made up for one transition
 export function styleOf(style) { return typeof style === 'string' ? STYLES[style] : style; }
+// the style the settings ask for right now (use this, not STYLES[settings.style]: Custom is built from settings.custom)
+export function resolveStyle(settings) { return settings.style === 'custom' ? customStyle(settings.custom) : STYLES[settings.style]; }
 
 // ---------------------------------------------------------------- Auto: one random transition
 // modes: blend = the normal beatmatched EQ blend · long = a 16-bar blend · drums = drums and hats only
@@ -37,6 +41,91 @@ export function rollAuto(rnd = Math.random) {
   const style = { auto: true, label: 'Auto', playSec, minSec: playSec - spread, maxSec: playSec + spread, minLead: 4, blend: L, fade: L >= 8 ? 4 : 2, entry: rnd() < 0.65 ? 'hook' : 'entry', firstEntry: 'hook' };
   return { mode, L, style };
 }
+
+// ---------------------------------------------------------------- Custom: the user's own vibe
+// [min, max, step] of every slider. The engine only ever sees values that went through cleanCustom.
+export const CUSTOM_RANGES = {
+  minSec: [20, 290, 5], maxSec: [30, 300, 5], // seconds from one swap to the next
+  blend: [4, 32, 4], fade: [1, 8, 1], vocal: [0, 40, 1], tempo: [0, 10, 1], // bars, bars, % of the new vocal heard before the swap (above 40 two singers would clash in the swap), % tempo gap
+  build: [1, 4, 1], fxAmt: [30, 130, 5], wild: [0, 100, 5], // bars, %, % of songs picked as a surprise
+  wBlend: [0, 100, 1], wDrums: [0, 100, 1], wMashIn: [0, 100, 1], wMashOut: [0, 100, 1], wEcho: [0, 100, 1], wReverb: [0, 100, 1], wFilter: [0, 100, 1],
+};
+export const CUSTOM_CHOICES = { entry: ['hook', 'entry', 'mix'], firstEntry: ['hook', 'start'], flow: ['down', 'natural', 'peak'] };
+export const CUSTOM_GAP = 10; // the longest play time stays at least this far above the shortest, so there is always a phrase to leave on
+// [setting, transition mode]: how often each kind of transition is used
+export const CUSTOM_WEIGHTS = [['wBlend', 'blend'], ['wDrums', 'drums'], ['wMashIn', 'mashupIn'], ['wMashOut', 'mashupOut'], ['wEcho', 'cut-echo'], ['wReverb', 'cut-reverb'], ['wFilter', 'cut-filter']];
+
+const CUSTOM_BASE = {
+  whole: false, minSec: 40, maxSec: 50, randomLen: false, entry: 'hook', firstEntry: 'hook',
+  blend: 8, vary: false, fade: 4, vocal: 16, tempo: 10, sweep: true, ride: true, tail: true,
+  wBlend: 100, wDrums: 0, wMashIn: 0, wMashOut: 0, wEcho: 0, wReverb: 0, wFilter: 0,
+  build: 2, fxAmt: 100, flow: 'natural', wild: 0,
+};
+// each built-in vibe as Custom settings: the starting points to tweak from
+export const CUSTOM_PRESETS = {
+  hooks: { ...CUSTOM_BASE },
+  energy: { ...CUSTOM_BASE, minSec: 30, maxSec: 40, blend: 4, fade: 2, flow: 'peak' },
+  club: { ...CUSTOM_BASE, minSec: 120, maxSec: 180, blend: 16, entry: 'entry', firstEntry: 'start' },
+  full: { ...CUSTOM_BASE, whole: true, minSec: 120, maxSec: 180, blend: 16, fade: 8, tail: false, entry: 'entry', firstEntry: 'start' },
+  auto: { ...CUSTOM_BASE, minSec: 25, maxSec: 80, randomLen: true, entry: 'mix', blend: 16, vary: true, wBlend: 32, wDrums: 5, wMashIn: 20, wMashOut: 16, wEcho: 10, wReverb: 8, wFilter: 5, wild: 100 },
+};
+
+// anything (saved settings, an older version, garbage) -> a complete, valid set of Custom settings
+export function cleanCustom(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}, c = {};
+  for (const [k, d] of Object.entries(CUSTOM_BASE)) {
+    const v = r[k];
+    if (CUSTOM_RANGES[k]) {
+      const [lo, hi, step] = CUSTOM_RANGES[k];
+      c[k] = typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, lo + Math.round((v - lo) / step) * step)) : d;
+    } else if (CUSTOM_CHOICES[k]) c[k] = CUSTOM_CHOICES[k].includes(v) ? v : d;
+    else c[k] = typeof v === 'boolean' ? v : d;
+  }
+  c.maxSec = Math.max(c.maxSec, c.minSec + CUSTOM_GAP);
+  return c;
+}
+
+// how likely each kind of transition is: [[mode, weight]]. Echo and reverb need FX transitions; with nothing left it is a plain blend.
+export function customModes(c, fx = true) {
+  const t = CUSTOM_WEIGHTS.map(([k, mode]) => [mode, !fx && (mode === 'cut-echo' || mode === 'cut-reverb') ? 0 : c[k]]);
+  return t.some(([, w]) => w > 0) ? t : [['blend', 1]];
+}
+
+// Custom settings -> a style object the planner and engine understand. Cached per settings object, so change settings.custom by replacing it.
+const customCache = new WeakMap();
+export function customStyle(raw) {
+  let st = raw && typeof raw === 'object' ? customCache.get(raw) : null;
+  if (st) return st;
+  const c = cleanCustom(raw);
+  st = {
+    custom: true, label: 'Custom', c, key: JSON.stringify(c), minLead: 4, blend: c.blend, fade: c.fade, entry: c.entry === 'mix' ? 'hook' : c.entry, firstEntry: c.firstEntry,
+    whole: c.whole, playSec: c.whole ? Infinity : (c.minSec + c.maxSec) / 2, energy: c.flow === 'peak', flow: c.flow, wild: c.wild / 100,
+    maxTempo: c.tempo / 100, midIn: c.vocal / 100, sweep: c.sweep, ride: c.ride, tail: c.tail, build: c.build, fxAmt: c.fxAmt / 100,
+  };
+  if (!c.whole) { st.minSec = c.minSec; st.maxSec = c.maxSec; }
+  if (raw && typeof raw === 'object') customCache.set(raw, st);
+  return st;
+}
+
+// one Custom transition: like rollAuto, but only from what the user allows. Same shape: { mode, L, style }
+export function rollCustom(base, fx = true, rnd = Math.random) {
+  const c = base.c, modes = customModes(c, fx), mode = weightedPick(modes, rnd);
+  let L = c.blend;
+  if (c.vary) { const lens = [4, 8, 16, 24, 32].filter((n) => n <= c.blend); L = lens[Math.floor(rnd() * lens.length)]; }
+  if (mode === 'mashupIn' || mode === 'mashupOut') L = Math.max(8, L); // a mashup needs room to be heard
+  const style = { ...base, blend: L, cuts: modes.filter(([m, w]) => w > 0 && m.startsWith('cut-')).map(([m, w]) => [m.slice(4), w]) };
+  if (c.entry === 'mix') style.entry = rnd() < 0.5 ? 'hook' : 'entry';
+  if (c.randomLen && !c.whole) {
+    // a new length for every song, with a little room around it to leave on a phrase, never outside the user's limits
+    const t = c.minSec + rnd() * (c.maxSec - c.minSec), room = Math.max(CUSTOM_GAP / 2, t * 0.15);
+    const lo = Math.max(c.minSec, Math.min(t - room, c.maxSec - CUSTOM_GAP)), hi = Math.min(c.maxSec, Math.max(t + room, c.minSec + CUSTOM_GAP));
+    Object.assign(style, { playSec: t, minSec: lo, maxSec: hi });
+  }
+  return { mode, L, style };
+}
+
+// about how long a song has to play before a blend this long can finish (at 124 BPM: the tail of the last mix, then the blend)
+export function customMinSec(c) { return Math.round((c.fade + c.blend + 2) * 240 / 124 + 4); }
 
 export const MAX_TEMPO_DIFF = 0.10; // up to 10 % apart: both decks glide half-way (<=5 % each), slowly, like a DJ riding the pitch faders
 
@@ -72,13 +161,13 @@ export function sectionAt(a, bar) { return a.sections.find((s) => bar >= s.start
 export function isSectionStart(a, bar) { return a.sections.some((s) => s.start === bar); }
 
 // ---------------------------------------------------------------- compatibility
-export function tempoMatch(aBpm, bBpm) {
+export function tempoMatch(aBpm, bBpm, maxDiff = MAX_TEMPO_DIFF) {
   let best = null;
   for (const q of [1, 2, 0.5]) {
     const d = Math.log((bBpm * q) / aBpm);
     if (!best || Math.abs(d) < Math.abs(best.d) - 1e-9) best = { q, d, k: 1 / q };
   }
-  best.ok = Math.abs(best.d) <= Math.log(1 + MAX_TEMPO_DIFF);
+  best.ok = Math.abs(best.d) <= Math.log(1 + maxDiff);
   return best;
 }
 export function camelotOf(pc, mode) {
@@ -113,18 +202,19 @@ export function keyScore(kA, kB, semis = 0) {
   return Math.max(0, s);
 }
 export function mixScore(a, b, settings) {
-  const tm = tempoMatch(a.bpm, b.bpm);
+  const st = resolveStyle(settings) || STYLES.hooks;
+  const tm = tempoMatch(a.bpm, b.bpm, st.maxTempo);
   const tempoS = tm.ok ? Math.exp(-((tm.d / 0.035) ** 2)) : 0;
   const semis = tm.ok ? 12 * Math.log2(Math.exp(-tm.d)) : 0;
   const keyS = settings.harmonic ? keyScore(a.key, b.key, semis) * (tm.ok ? 1 : 0.6) : 0.6;
   let energyS, total;
-  if (STYLES[settings.style] && STYLES[settings.style].energy) {
+  if (st.energy) {
     // peak time: keep the floor at the top - anything at least as hot as now is perfect, low-energy songs drop to the back
     const target = Math.max(0.62, a.energy - 0.04);
     energyS = b.energy >= target ? 1 : 1 - Math.min(1, (target - b.energy) * 3);
     total = 0.36 * tempoS + (settings.harmonic ? 0.3 : 0.1) * keyS + 0.34 * energyS - (b.energy < 0.45 ? 0.25 : 0);
   } else {
-    const target = Math.min(1, a.energy + 0.03); // gentle upward energy arc
+    const target = st.flow === 'down' ? Math.max(0, a.energy - 0.06) : Math.min(1, a.energy + 0.03); // gentle upward energy arc (Custom can wind down instead)
     energyS = 1 - Math.min(1, Math.abs(b.energy - target) * 2.2);
     total = 0.42 * tempoS + (settings.harmonic ? 0.38 : 0.1) * keyS + 0.2 * energyS;
   }
@@ -139,8 +229,9 @@ export function chooseNext(curA, cands, settings, rnd = Math.random) {
   if (!cands.length) return null;
   const pinned = cands.filter((c) => c.pinned);
   if (pinned.length) return pinned.sort((x, y) => (x.rank ?? x.index) - (y.rank ?? y.index))[0];
-  if (STYLES[settings.style] && STYLES[settings.style].auto) {
-    // Auto: any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
+  const st = resolveStyle(settings) || STYLES.hooks;
+  if (st.auto || (curA && st.wild > 0 && rnd() < st.wild)) {
+    // Auto (and Custom's surprise picks): any song can come next. Songs that mix well with the current one are only a bit more likely, so there are
     // plenty of surprises, but also enough real blends and mashups
     if (!curA) return cands[Math.floor(rnd() * cands.length)];
     return weightedPick(cands.map((c) => [c, 0.35 + mixScore(curA, c.a, settings).total]), rnd);
@@ -176,7 +267,7 @@ export function entryBarFor(b, style, kind = 'blend') {
   const first = b.firstMusicBar;
   let e;
   if (st.entry === 'hook') e = b.hookBar;
-  else if (kind === 'cut' && style === 'full') e = first;
+  else if (kind === 'cut' && (style === 'full' || st.whole)) e = first;
   else e = b.entryBar <= first + 40 ? b.entryBar : b.hookBar;
   if (kind === 'blend' && e - first < 4) {
     const nxt = b.sections.map((s) => s.start).filter((s) => s >= first + 4 && s <= first + 16).sort((x, y) => x - y)[0];

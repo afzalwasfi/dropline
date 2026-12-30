@@ -1,6 +1,7 @@
 import { Engine } from './engine.js';
 import { analyzeBytes, cacheGet, cachePut, ANALYSIS_VERSION } from './analysis.js';
-import { STYLES, chooseNext, barTime, mixScore } from './planner.js';
+import { STYLES, CUSTOM_PRESETS, chooseNext, barTime, mixScore, resolveStyle, cleanCustom } from './planner.js';
+import { mountCustom, describeCustom, PICK_KEYS } from './custom.js';
 import { PartyHost, PUBLIC_LISTEN_URL, normCode } from './party.js';
 import { cleanName } from './chat.js';
 
@@ -11,6 +12,7 @@ let uidSeq = 1;
 let engine = null;
 const settings = Object.assign({ style: 'hooks', smart: true, shuffle: true, harmonic: true, fx: true, replay: true, volume: 0.9 }, JSON.parse(localStorage.getItem('dropline.settings') || '{}'));
 if (!STYLES[settings.style]) settings.style = 'hooks'; // a saved style that no longer exists
+if (settings.custom || settings.style === 'custom') settings.custom = cleanCustom(settings.custom); // Custom vibe: always replaced as a whole, never edited in place
 const AUDIO_RE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|webm|aif|aiff|wma)$/i;
 
 function saveSettings() { localStorage.setItem('dropline.settings', JSON.stringify(settings)); }
@@ -200,7 +202,7 @@ function engineHooks() {
       return pick ? { item: pick.item, a: pick.item.a } : null;
     },
     shouldReplan(plan) {
-      if (!settings.smart || STYLES[settings.style].auto || plan.incoming.item.pinned || plan.outgoing.replanned) return false; // Auto picks at random: nothing to improve
+      if (!settings.smart || resolveStyle(settings).auto || resolveStyle(settings).wild > 0 || plan.incoming.item.pinned || plan.outgoing.replanned) return false; // Auto picks at random: nothing to improve
       const cur = plan.outgoing;
       const busy = new Set(engine.decks.map((d) => d.item).filter(Boolean));
       const sc = (i) => mixScore(cur.a, i.a, settings).total - items.indexOf(i) * (settings.shuffle ? 0 : 0.004); // same scoring as chooseNext
@@ -374,24 +376,47 @@ $('#btnMix').addEventListener('click', () => {
 $('#vol').value = settings.volume;
 $('#vol').addEventListener('input', (e) => { settings.volume = +e.target.value; saveSettings(); if (engine) engine.setVolume(settings.volume); });
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('textarea, input')) return;
+  if (e.target.matches('textarea, input:not([type=range]), summary, .custom button')) return; // sliders keep the shortcuts: tweak, then S to hear it
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   if (e.key === 'n' || e.key === 'N') $('#btnMix').click();
   if (e.key === 's' || e.key === 'S') $('#btnSkip').click();
 });
+// Custom vibe panel. Values are saved at once; the planned mix is re-planned when the user pauses, so arrow keys don't re-plan on every press
+let customTimer = 0, customPick = false;
+const customUi = mountCustom($('#customPanel'), {
+  get: () => ({ custom: settings.custom, fx: settings.fx }),
+  change(c, keys) {
+    settings.custom = c; saveSettings(); renderSettings(); renderQueue();
+    customPick = customPick || keys.some((k) => PICK_KEYS.includes(k));
+    clearTimeout(customTimer);
+    customTimer = setTimeout(() => { const pick = customPick; customPick = false; if (settings.style === 'custom') replanCustom(pick); }, 350);
+  },
+});
+function replanCustom(newSong) {
+  const p = engine && engine.plan;
+  if (!p || p.swapped) return;
+  const next = p.incoming, after = p.outgoing.item;
+  engine.replan();
+  if (!engine.plan && !newSong) prefetch = { after, pick: { item: next.item, a: next.a } }; // same next song, mixed the new way
+}
 // style + toggles
 function renderSettings() {
   for (const b of document.querySelectorAll('#styleSeg button')) { const on = b.dataset.style === settings.style; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
-  $('#styleDesc').textContent = STYLES[settings.style].desc;
+  const custom = settings.style === 'custom', cb = $('#styleSeg [data-style="custom"]');
+  $('#styleDesc').textContent = custom ? describeCustom(settings.custom, settings.fx) : STYLES[settings.style].desc;
+  $('#customPanel').hidden = !custom; cb.setAttribute('aria-expanded', String(custom));
+  if (custom) customUi.render();
   $('#optSmart').checked = settings.smart; $('#optShuffle').checked = settings.shuffle; $('#optHarmonic').checked = settings.harmonic; $('#optFx').checked = settings.fx; $('#optReplay').checked = settings.replay;
 }
 $('#styleSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.style === settings.style) return;
+  if (b.dataset.style === 'custom' && !settings.custom) settings.custom = { ...CUSTOM_PRESETS[settings.style] }; // first time: start from the vibe that was on
   settings.style = b.dataset.style; saveSettings(); renderSettings();
   if (engine) engine.replan();
 });
 for (const [id, key] of [['#optSmart', 'smart'], ['#optShuffle', 'shuffle'], ['#optHarmonic', 'harmonic'], ['#optFx', 'fx'], ['#optReplay', 'replay']]) {
-  $(id).addEventListener('change', (e) => { settings[key] = e.target.checked; saveSettings(); if (engine && key !== 'replay') engine.replan(); renderQueue(); });
+  $(id).addEventListener('change', (e) => { settings[key] = e.target.checked; saveSettings(); renderSettings(); if (engine && key !== 'replay') engine.replan(); renderQueue(); });
 }
 renderSettings();
 // adding

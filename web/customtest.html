@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DropLine Custom vibe test</title></head>
+<body><pre id="out">running…</pre>
+<script type="module">
+// Custom vibe: (1) settings clean-up, (2) the roll follows the user's odds and limits, (3) Custom loaded with a built-in vibe schedules exactly
+// what that vibe schedules, (4) every control reaches the real engine, (5) no slider position ever puts two basslines or two vocals on top of
+// each other, (6) next-song choice, (7) the loudest effects stay under the limiter. Song analyses are made by hand, so it runs in seconds.
+import { Engine } from './engine.js';
+import { CUSTOM_PRESETS, CUSTOM_RANGES, CUSTOM_GAP, CUSTOM_WEIGHTS, STYLES, cleanCustom, customStyle, customModes, rollCustom, resolveStyle, chooseNext, mixScore, barTime } from './planner.js';
+const out = document.getElementById('out');
+const res = { checks: [], errors: [], failed: 0 };
+const check = (name, ok, extra) => { res.checks.push(`${ok ? 'PASS' : 'FAIL'} ${name}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); if (!ok) res.failed++; };
+window.addEventListener('error', (e) => res.errors.push(e.message));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function mulberry(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const SR = 22050;
+function song(bpm, { pc = 0, energy = 0.6, bars = 128, lufs = -10 } = {}) {
+  const P = 60 / bpm, beats = Array.from({ length: bars * 4 + 1 }, (_, i) => 0.2 + i * P);
+  const sec = (start, end, label, e) => ({ start, end, label, energy: e, intense: e > -2 ? 1 : 0 });
+  return { bpm, beats, downbeatPhase: 0, barTimes: beats.filter((_, i) => i % 4 === 0), nBars: bars, phraseOffset: 0, firstMusicBar: 0, lastMusicBar: bars - 1, hookBar: 48, entryBar: 32,
+    sections: [sec(0, 32, 'intro', -6), sec(32, 48, 'verse', -3), sec(48, 64, 'hook', 0), sec(64, 96, 'verse', -3), sec(96, 112, 'hook', 0), sec(112, bars, 'outro', -6)],
+    key: { pc, mode: 'major', conf: 1 }, conf: { beat: 0.9 }, energy, gainDb: 0, barLufs: Array(bars).fill(lufs), intense: Array(bars).fill(1), duration: beats[beats.length - 1] + 1 };
+}
+const hooks = { pickNext: () => null, loadBuffer: async () => null, onEvent: () => {} };
+// value of a param at time t, from its written-down events
+function valueAt(list, t, init = 1) { const e = list.slice().sort((x, y) => x.t - y.t || x.n - y.n); let v = init, tp = null; for (const x of e) { if (x.t > t) return x.k !== 'set' && tp != null ? v + (x.v - v) * (t - tp) / (x.t - tp) : v; v = x.v; tp = x.t; } return v; }
+// an engine whose decks write down every automation event they are given
+function rig(ctx) {
+  const eng = new Engine(hooks, ctx), ev = {}, names = ['trim', 'low', 'mid', 'high', 'hpf', 'lpf', 'fader', 'echoSend', 'echoFb', 'delay', 'revSend', 'echoOut'];
+  eng.decks.forEach((d, di) => d.params.forEach((p, i) => {
+    const key = 'AB'[di] + names[i]; ev[key] = [];
+    for (const [m, k] of [['setValueAtTime', 'set'], ['linearRampToValueAtTime', 'lin'], ['exponentialRampToValueAtTime', 'exp']]) { const f = p[m].bind(p); p[m] = (v, t) => { ev[key].push({ k, v, t, n: ev[key].length + (ev[key].some((e) => e.n >= 1e6) ? 2e6 : 0) }); return f(v, t); }; }
+    const h = p.cancelAndHoldAtTime.bind(p); // Skip in the middle of a blend freezes every param first
+    p.cancelAndHoldAtTime = (t) => { const v = valueAt(ev[key], t); ev[key] = ev[key].filter((e) => e.t <= t); ev[key].push({ k: 'set', v, t, n: 1e6 + ev[key].length }); return h(t); };
+  }));
+  return { eng, ev, ctx };
+}
+const shared = rig(new OfflineAudioContext(2, SR, SR)), silence = shared.ctx.createBuffer(1, 3000 * 400, 3000); // plans only: one engine and one buffer for all of them
+// plan one transition with the real engine; ev = every automation event of both decks, val(deck param, t) = its value at any time
+function plan(settings, A, B, { seed = 1, startBar = 48, urgent = false, ctx, bufs = [silence, silence] } = {}) {
+  const r = ctx ? rig(ctx) : shared, eng = r.eng, [a, b] = eng.decks;
+  a.reset(); b.reset(); for (const k in r.ev) r.ev[k] = [];
+  eng.settings = { harmonic: true, smart: true, fx: true, ...settings }; eng.rnd = mulberry(seed);
+  a.load({ title: 'A' }, A, bufs[0]); a.play(0.05, barTime(A, startBar), 1); a.fader.gain.value = 1;
+  b.load({ title: 'B' }, B, bufs[1]);
+  eng.cur = { deck: a, item: { title: 'A' }, a: A, startBar }; eng.urgent = urgent;
+  const p = eng.buildPlan(eng.cur, b, { item: { title: 'B' }, a: B }), ev = { ...r.ev };
+  for (const k in ev) ev[k] = ev[k].slice();
+  const sorted = {};
+  const val = (name, t, init = 1) => { const e = sorted[name] || (sorted[name] = ev[name].slice().sort((x, y) => x.t - y.t || x.n - y.n)); let v = init, tp = null; for (const x of e) { if (x.t > t) return x.k !== 'set' && tp != null ? v + (x.v - v) * (t - tp) / (x.t - tp) : v; v = x.v; tp = x.t; } return v; };
+  return { p, ev, val, eng };
+}
+const secs = (r) => r.p.tSw - 0.05;
+const custom = (patch) => ({ style: 'custom', custom: { ...CUSTOM_PRESETS.hooks, ...patch } });
+const only = (k) => Object.fromEntries(CUSTOM_WEIGHTS.map(([w]) => [w, w === k ? 100 : 0]));
+
+try {
+  // ---- 1. clean-up
+  check('nothing saved: complete defaults', same(cleanCustom(undefined), CUSTOM_PRESETS.hooks));
+  check('garbage never gets through', same(cleanCustom({ minSec: 'x', blend: NaN, entry: 'moon', fx: 1, whole: 'yes', flow: null, wild: Infinity, junk: 1 }), CUSTOM_PRESETS.hooks));
+  const wildC = cleanCustom({ minSec: 9999, maxSec: -5, blend: 7, fade: 99, vocal: -3, tempo: 44, build: 0 });
+  check('out-of-range values are clamped onto the slider steps', Object.entries(CUSTOM_RANGES).every(([k, [lo, hi, st]]) => wildC[k] >= lo && wildC[k] <= hi && (wildC[k] - lo) % st === 0), wildC);
+  check('longest always stays above shortest', wildC.maxSec >= wildC.minSec + CUSTOM_GAP);
+  for (const [id, c] of Object.entries(CUSTOM_PRESETS)) check(`preset ${id} is already clean and survives saving`, same(cleanCustom(JSON.parse(JSON.stringify(c))), c));
+  check('every built-in vibe has a starting point', Object.keys(STYLES).filter((k) => k !== 'custom').every((k) => CUSTOM_PRESETS[k]));
+
+  // ---- 2. the roll
+  const auto = customStyle(CUSTOM_PRESETS.auto), rnd = mulberry(5), N = 6000, counts = {}; let inside = true, lens = new Set(), entries = new Set(), room = true;
+  for (let i = 0; i < N; i++) { const r = rollCustom(auto, true, rnd), s = r.style; counts[r.mode] = (counts[r.mode] || 0) + 1; lens.add(r.L); entries.add(s.entry); if (s.minSec < 25 || s.maxSec > 80 || s.playSec < s.minSec || s.playSec > s.maxSec) inside = false; if (s.maxSec - s.minSec < CUSTOM_GAP - 0.01 || (r.mode.startsWith('mash') && r.L < 8)) room = false; }
+  const tot = CUSTOM_WEIGHTS.reduce((a, [k]) => a + CUSTOM_PRESETS.auto[k], 0);
+  check('kinds of transition come up as often as asked', CUSTOM_WEIGHTS.every(([k, m]) => Math.abs((counts[m] || 0) / N - CUSTOM_PRESETS.auto[k] / tot) < 0.025), counts);
+  check('random lengths stay inside the limits', inside); check('…with room to land on a phrase, and mashups get 8+ bars', room);
+  check('varied blends and entries', same([...lens].sort((a, b) => a - b), [4, 8, 16]) && entries.size === 2, [...lens]);
+  check('FX off: no echo or reverb', customModes(CUSTOM_PRESETS.auto, false).every(([m, w]) => !/echo|reverb/.test(m) || w === 0));
+  check('all sliders at zero: a plain blend', same(customModes({ ...CUSTOM_PRESETS.hooks, wBlend: 0 }), [['blend', 1]]));
+  check('resolveStyle: built-in vibes are untouched', ['hooks', 'energy', 'club', 'full', 'auto'].every((k) => resolveStyle({ style: k, custom: {} }) === STYLES[k]));
+
+  // ---- 3. Custom loaded with a built-in vibe = that vibe
+  for (const id of ['hooks', 'energy', 'full']) for (const [bpm, pc, lufs] of [[126, 0, -10], [120, 7, -6], [124, 6, -14]]) {
+    const A = song(124), B = song(bpm, { pc, lufs }), x = plan({ style: id }, A, B), y = plan({ style: 'custom', custom: CUSTOM_PRESETS[id] }, A, B);
+    check(`${id} as Custom schedules the identical mix (${bpm} BPM, key ${pc})`, same(x.ev, y.ev) && x.p.label === y.p.label && x.p.S === y.p.S && x.p.E === y.p.E, x.p.label);
+  }
+
+  // ---- 4. every control does something
+  const A = song(124), B = song(126);
+  for (const [lo, hi] of [[20, 30], [60, 75], [120, 150]]) { const r = plan(custom({ minSec: lo, maxSec: hi, blend: 4 }), A, B, { startBar: 16 }), t = secs(r); check(`song length ${lo}-${hi} s is kept`, t >= lo - 1 && t <= hi + 1, +t.toFixed(1)); }
+  check('whole songs: leaves in the outro', plan(custom({ whole: true }), A, B).p.S >= 112);
+  for (const L of [4, 8, 12, 20, 32]) { const r = plan(custom({ minSec: 90, maxSec: 110, blend: L, entry: 'hook' }), A, B, { startBar: 16 }); check(`${L}-bar blend`, r.p.kind === 'blend' && r.p.L === L, r.p.label); }
+  for (const F of [1, 8]) { const r = plan(custom({ fade: F }), A, B), bar = (r.p.tSw - r.p.tS0) / r.p.L; check(`${F}-bar fade-out`, Math.abs((r.p.tEnd - r.p.tSw) / bar - F) < 0.05); }
+  for (const v of [0, 40]) { const r = plan(custom({ vocal: v }), A, B); check(`new vocal at ${v}% before the swap`, Math.abs(r.val('Bmid', r.p.tSw - 0.03) - v / 100) < 0.02); }
+  check('entry: hook / main beat', plan(custom({ entry: 'hook' }), A, B).p.E === 48 && plan(custom({ entry: 'entry' }), A, B).p.E === 32);
+  const far = song(131);
+  check('tempo limit: 5% apart blends at 10%, drops at 3%', plan(custom({ tempo: 10 }), A, far).p.kind === 'blend' && plan(custom({ tempo: 3 }), A, far).p.kind === 'cut');
+  check('tempo limit 0 still blends songs at the same tempo', plan(custom({ tempo: 0 }), A, song(124)).p.kind === 'blend');
+  check('filter sweeps off', plan(custom({ sweep: false }), A, B).ev.Ahpf.length === 0 && plan(custom({}), A, B).ev.Ahpf.length > 0);
+  const loud = song(126, { lufs: -4 });
+  check('level matching on / off', plan(custom({}), A, loud).ev.Btrim[0].v < 0.95 && plan(custom({ ride: false }), A, loud).ev.Btrim[0].v === 1);
+  check('echo tail on / off, and off with FX off', plan(custom({}), A, B).ev.AechoSend.length > 0 && plan(custom({ tail: false }), A, B).ev.AechoSend.length === 0 && plan({ ...custom({}), fx: false }, A, B).ev.AechoSend.length === 0);
+  for (const [w, mode] of CUSTOM_WEIGHTS) { const r = plan(custom(only(w)), A, B), want = mode.replace('cut-', ''); check(`only ${mode}`, r.p.variant === want && r.p.kind === (mode.startsWith('cut-') ? 'cut' : 'blend'), r.p.label); }
+  for (const n of [1, 4]) { const r = plan(custom({ ...only('wEcho'), build: n }), A, B); check(`${n}-bar build-up`, Math.abs((r.p.tSw - r.p.tS0) / (240 / 124) - n) < 0.05); }
+  const peak = (l) => Math.max(...l.map((e) => e.v));
+  check('effect amount', Math.abs(peak(plan(custom({ ...only('wEcho'), fxAmt: 30 }), A, B).ev.AechoSend) - 0.225) < 0.01 && peak(plan(custom({ ...only('wEcho'), fxAmt: 130 }), A, B).ev.AechoSend) > 0.95);
+  const vs = new Set(); for (let i = 0; i < 20; i++) vs.add(plan(custom({ ...only('wReverb'), wBlend: 50 }), A, song(150), { seed: i }).p.variant);
+  check('no blend possible: uses the drops the user picked', same([...vs], ['reverb']), [...vs]);
+  check('clashing keys: harmonic mixing still protects', /key clash/.test(plan(custom({}), A, song(124, { pc: 6 })).p.label));
+
+  // ---- the roll belongs to one song and one set of settings
+  const r1 = plan({ style: 'custom', custom: CUSTOM_PRESETS.auto }, A, B), roll = r1.eng.cur.auto, again = () => { r1.eng.decks[1].cancelFrom(0, false); r1.eng.buildPlan(r1.eng.cur, r1.eng.decks[1], { item: {}, a: B }); return r1.eng.cur.auto; };
+  check('re-planning keeps the roll', again() === roll);
+  r1.eng.settings.custom = { ...CUSTOM_PRESETS.auto, blend: 4 }; const roll2 = again();
+  check('changing a setting rolls again', roll2 !== roll && roll2.style.blend <= 8);
+  r1.eng.settings.style = 'auto'; check('switching to Auto drops the Custom roll', !again().style.custom);
+
+  // ---- 5. never two basslines or two vocals, wherever the sliders are
+  const rr = mulberry(11); let worstLow = 0, worstMid = 0, blends = 0, cuts = 0, none = 0, bad = null;
+  const rc = () => cleanCustom({ ...Object.fromEntries(Object.entries(CUSTOM_RANGES).map(([k, [lo, hi]]) => [k, rr() < 0.3 ? (rr() < 0.5 ? lo : hi) : lo + rr() * (hi - lo)])), whole: rr() < 0.15, randomLen: rr() < 0.5, vary: rr() < 0.5, sweep: rr() < 0.5, ride: rr() < 0.5, tail: rr() < 0.5, entry: ['hook', 'entry', 'mix'][Math.floor(rr() * 3)], flow: 'natural' });
+  for (let i = 0; i < 400; i++) {
+    const c = rc(), r = plan({ style: 'custom', custom: c, fx: rr() < 0.7 }, song(90 + rr() * 60), song(90 + rr() * 60, { pc: Math.floor(rr() * 12), lufs: -14 + rr() * 8 }), { seed: i, startBar: rr() < 0.5 ? 16 : 48, urgent: rr() < 0.1 ? 'skip' : rr() < 0.1 }), p = r.p;
+    if (!p || ![p.tS0, p.tSw, p.tEnd, p.tFree].every(Number.isFinite) || p.tS0 > p.tSw) { none++; bad = bad || c; continue; }
+    if (p.kind !== 'blend') { cuts++; continue; }
+    blends++;
+    const beat = (p.tSw - p.tS0) / p.L / 4, half = (p.tS0 + p.tSw) / 2, times = Array.from({ length: 61 }, (_, k) => p.tS0 + 0.05 + (p.tEnd - p.tS0 - 0.1) * k / 60);
+    for (const m of [half, p.tSw]) for (let k = -4; k <= 24; k++) times.push(m + beat * k / 20); // the hand-overs themselves, closely
+    for (const t of times) { worstLow = Math.max(worstLow, Math.min(r.val('Alow', t), r.val('Blow', t))); worstMid = Math.max(worstMid, Math.min(r.val('Amid', t), r.val('Bmid', t))); }
+  }
+  check('400 random set-ups: always a valid plan', none === 0, { blends, cuts, none, bad });
+  check('…never two basslines together', worstLow < 0.6, +worstLow.toFixed(2)); check('…never two vocals together', worstMid < 0.6, +worstMid.toFixed(2));
+
+  const top = plan(custom({ vocal: CUSTOM_RANGES.vocal[1] }), A, B), tb = (top.p.tSw - top.p.tS0) / top.p.L / 4; let clash = 0;
+  for (let k = -20; k <= 40; k++) { const t = top.p.tSw + tb * k / 40; clash = Math.max(clash, Math.min(top.val('Amid', t), top.val('Bmid', t))); }
+  check('…even with the new vocal as early as the slider allows', clash < 0.6, +clash.toFixed(3));
+
+  // Skip while a Custom blend is running (it is finished early), at different moments of it
+  const sr = mulberry(21); let sLow = 0, sMid = 0, done = 0, broken = null;
+  for (let i = 0; i < 160; i++) {
+    const w = ['wBlend', 'wDrums', 'wMashIn', 'wMashOut'][i % 4], c = { ...CUSTOM_PRESETS.hooks, ...only(w), blend: [4, 8, 16][i % 3], vocal: [0, 16, CUSTOM_RANGES.vocal[1]][Math.floor(i / 4) % 3], tail: sr() < 0.5, sweep: sr() < 0.5, fxAmt: sr() < 0.5 ? 30 : 130 };
+    const r = plan({ style: 'custom', custom: c, fx: sr() < 0.7 }, A, B, { seed: i }), p = r.p, at = p.tS0 + (p.tSw - p.tS0) * (0.05 + 0.85 * sr());
+    Object.defineProperty(r.eng.ctx, 'currentTime', { value: at, configurable: true });
+    r.eng.plan = p; const ok = r.eng.fastFinish(p); r.eng.plan = null; delete r.eng.ctx.currentTime;
+    if (!ok) continue;
+    done++;
+    if (![p.tSw, p.tEnd, p.tFree].every(Number.isFinite) || !(at < p.tSw && p.tSw < p.tEnd && p.tEnd <= p.tFree)) broken = broken || c;
+    const ev = shared.ev; // the plan's events plus what the skip changed
+    for (let k = 0; k <= 80; k++) { const t = at + (p.tEnd - at - 0.05) * k / 80; sLow = Math.max(sLow, Math.min(valueAt(ev.Alow, t), valueAt(ev.Blow, t))); sMid = Math.max(sMid, Math.min(valueAt(ev.Amid, t), valueAt(ev.Bmid, t))); }
+    if (valueAt(ev.Afader, p.tEnd + 0.01) > 0.01 || valueAt(ev.Blow, p.tEnd) < 0.99 || valueAt(ev.Bmid, p.tEnd) < 0.99) broken = broken || c;
+  }
+  check('skip during a Custom blend finishes it: old song out, new song fully in', done > 100 && !broken, { done, broken });
+  check('…and still never two basslines or two vocals', sLow < 0.6 && sMid < 0.6, { low: +sLow.toFixed(2), mid: +sMid.toFixed(2) });
+
+  // ---- 6. next song
+  const cur = song(124), cands = [song(124), song(97, { pc: 6 }), song(150, { pc: 3 })].map((a, index) => ({ item: index, a, index, pinned: false }));
+  const pick = (c, seed) => chooseNext(cur, cands.map((x) => ({ ...x })), { style: 'custom', custom: c, smart: true, shuffle: false, harmonic: true }, mulberry(seed)).item;
+  const seen = (c) => new Set(Array.from({ length: 80 }, (_, i) => pick(c, i))).size;
+  check('no surprises: the best match; 100% surprises: anything', seen(CUSTOM_PRESETS.hooks) === 1 && seen({ ...CUSTOM_PRESETS.hooks, wild: 100 }) === 3);
+  const score = (flow, e) => mixScore(cur, song(124, { energy: e }), { style: 'custom', custom: { ...CUSTOM_PRESETS.hooks, flow }, harmonic: true }).total;
+  check('energy: wind down prefers calmer, peak prefers hotter', score('down', 0.5) > score('down', 0.75) && score('peak', 0.75) > score('peak', 0.4));
+
+  // ---- 7. loudest effects, rendered for real
+  await Promise.all(['wEcho', 'wReverb'].map(async (w) => {
+    const ctx = new OfflineAudioContext(2, SR * 40, SR), mk = (a) => { const b = ctx.createBuffer(1, SR * Math.ceil(a.duration), SR), x = b.getChannelData(0), P = 60 / a.bpm; for (let i = 0; i < x.length; i++) { const t = i / SR, k = (t - 0.2 + P) % P; x[i] = 0.7 * Math.sin(2 * Math.PI * 55 * k) * Math.exp(-k * 9) + 0.3 * Math.sin(2 * Math.PI * 440 * t); } return b; };
+    const r = plan(custom({ ...only(w), fxAmt: 130, build: 4, minSec: 20, maxSec: 30 }), A, B, { ctx, bufs: [mk(A), mk(B)] }), x = (await ctx.startRendering()).getChannelData(0);
+    let m = 0; for (const v of x) m = Math.max(m, Math.abs(v)); check(`${w} at 130% stays under the ceiling`, r.p.tSw < 36 && m > 0.1 && m < 1, +m.toFixed(3));
+  }));
+} catch (e) { res.errors.push('test: ' + (e.stack || e)); }
+res.summary = `${res.checks.length - res.failed}/${res.checks.length} passed, ${res.errors.length} errors`;
+await fetch('/api/testlog', { method: 'POST', body: JSON.stringify(res, null, 1) }).catch(() => {});
+out.textContent = JSON.stringify(res, null, 1) + '\nDONE';
+</script></body></html>
