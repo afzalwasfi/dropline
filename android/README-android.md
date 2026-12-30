@@ -30,7 +30,7 @@ gradle :app:assembleRelease -Pminify=true -Pabis=x86_64 rem the same for the emu
 ```
 
 The release build is shrunk and optimised with R8 (keep rules in `app/proguard-rules.pro`) and signed with the
-same key as the earlier releases, so it installs over them. `build-apk.bat` builds it, then copies the APK to
+build PC's debug key (`~/.android/debug.keystore`), so it only installs over releases built with that same key. `build-apk.bat` builds it, then copies the APK to
 `..\DropLine.apk`. Edit the paths at the top of it for your machine.
 
 - **Screenshot tests** use [Paparazzi](https://github.com/cashapp/paparazzi). To re-record them, run `gradle :app:recordPaparazziDebug`.

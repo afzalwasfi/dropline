@@ -34,7 +34,7 @@ It beatmatches, swaps basslines on the downbeat, mixes harmonically, and drops e
 | 📁 **Local files** | Drag and drop MP3, M4A, WAV, FLAC or OGG files, or whole folders |
 | 🔊 **Even loudness** | Per-track LUFS normalisation plus a master limiter |
 | 🎲 **Auto vibe** | Let the DJ decide. Every transition is a random surprise: a blend, a drop with an echo, reverb or filter, or a **mashup** with one song's vocal band over another song's bass and drums |
-| 🎛️ **Custom vibe** | Set it all yourself: song length, blend length, how often each kind of transition comes up, effects, tempo limits, energy and surprises. Start from any built-in vibe and tweak. In the web app and the Android app's source now ([run or build it](#%EF%B8%8F-run-from-source)); it comes to both downloads with the next release |
+| 🎛️ **Custom vibe** | Set it all yourself: song length, blend length, how often each kind of transition comes up, effects, tempo limits, energy and surprises. Start from any built-in vibe and tweak. |
 | 👥 **Listen Together** | Start a session and share a 6-character code. Up to 60 friends at once hear your live mix in sync from any phone or browser, with nothing to install |
 | 💬 **Party chat and song requests** | Everyone in a session picks a username and chats. Listeners type a song name, the host's PC downloads it, and it becomes the next song, mixed in with the host's current vibe |
 | 📱 **Native Android app** | Kotlin + Jetpack Compose with its own audio engine: lock-screen and headset controls, keeps playing with the screen off. No WebView |
@@ -52,7 +52,7 @@ Get the latest builds from the [**Releases page**](https://github.com/afzalwasfi
 
 > **Windows SmartScreen:** the builds aren't code-signed, so click **More info → Run anyway**.
 >
-> **Android:** allow "Install unknown apps" for your browser or file manager, then open the APK.
+> **Android:** allow "Install unknown apps" for your browser or file manager, then open the APK. Updating from 2.2.0 or older: uninstall the old app first (this erases its saved queue and settings), because 2.3.0 is signed with a new key.
 
 ## 🚀 Quick start
 
